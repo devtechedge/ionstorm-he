@@ -208,4 +208,227 @@ export interface EnemyComponent {
   maxHp: number;
   destroyed: boolean;
 }
+
+export interface EnemyEntity {
+  id: string;
+  callsign: string;
+  archetype: EnemyArchetype;
+  position: Vec3;
+  prevPosition: Vec3;
+  velocity: Vec3;
+  quaternion: Quat;
+  prevQuaternion: Quat;
+  angularVelocity: Vec3;
+  speed: number;
+  aoaDeg: number;
+  sideslipDeg: number;
+  gLoad: number;
+  energy: number;
+  stalling: boolean;
+  closureRate: number; // + = closing toward target (m/s)
+  aspectAngleDeg: number; // 0 = tail aspect, 180 = head-on
+  hp: number;
+  maxHp: number;
+  shield: number;
+  maxShield: number;
+  shieldFrontBonus: number;
+  aiState: AIState;
+  maneuver: AIManeuver;
+  stateTimer: number;
+  maneuverTimer: number;
+  attackTimer: number;
+  telegraphTimer: number;
+  telegraphActive: boolean;
+  fireCooldown: number;
+  missileCooldown: number;
+  flareCount: number;
+  flareCooldown: number;
+  cloakActive: boolean;
+  cloakTimer: number;
+  cloakCooldown: number;
+  hasAttackToken: boolean;
+  targetId: string;
+  orbitDir: number;
+  orbitAngle: number;
+  preferredRange: number;
+  turnRate: number;
+  maxSpeed: number;
+  minSpeed: number;
+  radarRange: number;
+  trackQuality: number; // 0..1
+  lastKnownTargetPos: Vec3 | null;
+  memoryTimer: number;
+  rwrThreatDir: Vec3 | null;
+  radius: number;
+  scoreValue: number;
+  hitFlash: number;
+  koTimer: number; // > 0 when dying before removal
+  bossPhase: 1 | 2 | 3;
+  components: EnemyComponent[];
+  isFriendly?: boolean;
+  isObjectiveTarget?: boolean;
+}
+
+export interface StructureEntity {
+  id: string;
+  name: string;
+  kind: 'platform' | 'harvester' | 'lift_tower' | 'relay_ring' | 'extraction_gate';
+  position: Vec3;
+  normal: Vec3; // unit normal for directional plane crossing (rings & extraction)
+  radius: number;
+  hp: number;
+  maxHp: number;
+  friendly: boolean;
+  destroyed: boolean;
+  active: boolean;
+}
+
+export interface ProjectileEntity {
+  active: boolean;
+  id: number;
+  kind: 'cannon' | 'ion' | 'enemy_bolt' | 'enemy_lance' | 'boss_orb';
+  ownerId: string;
+  friendly: boolean;
+  position: Vec3;
+  prevPosition: Vec3;
+  velocity: Vec3;
+  damage: number;
+  shieldMultiplier: number;
+  life: number;
+  maxLife: number;
+  radius: number;
+}
+
+export interface MissileEntity {
+  active: boolean;
+  id: number;
+  ownerId: string;
+  friendly: boolean;
+  position: Vec3;
+  prevPosition: Vec3;
+  velocity: Vec3;
+  quaternion: Quat;
+  prevQuaternion: Quat;
+  speed: number;
+  maxSpeed: number;
+  boostTime: number;
+  turnRate: number; // rad/s
+  navConstant: number; // proportional navigation gain
+  targetId: string | null;
+  prevLosDir: Vec3 | null;
+  spoofedByFlareId: number | null;
+  checkedFlareIds: number[];
+  damage: number;
+  life: number;
+  maxLife: number;
+  seekerRange: number;
+  seekerFovCos: number;
+  proximityRadius: number;
+  trailTimer: number;
+  missed: boolean;
+}
+
+export interface FlareEntity {
+  active: boolean;
+  id: number;
+  friendly: boolean;
+  position: Vec3;
+  velocity: Vec3;
+  life: number;
+  maxLife: number;
+  heatSignature: number;
+}
+
+export interface HazardZone {
+  id: string;
+  kind: 'lightning_cell' | 'ion_cloud' | 'storm_wall';
+  position: Vec3;
+  radius: number;
+  height: number;
+  pulseTimer: number;
+  telegraphTimer: number; // > 0 when charging before lightning discharge
+  activeFlash: number;
+  damagePerSec: number;
+}
+
+export interface WaveDef {
+  id: string;
+  trigger: 'start' | 'time' | 'kills' | 'objective';
+  triggerValue: number;
+  triggerObjectiveId?: string;
+  delaySec?: number;
+  announcement: string;
+  enemies: Array<{
+    archetype: EnemyArchetype;
+    count: number;
+    spreadRadius: number;
+    altitudeOffset: number;
+    distanceAhead: number;
+    callsignPrefix: string;
+    isFriendly?: boolean;
+    isObjectiveTarget?: boolean;
+  }>;
+}
+
+export interface ObjectiveDef {
+  id: string;
+  title: string;
+  description: string;
+  kind: 'pass_gates' | 'destroy_count' | 'defend_structure' | 'destroy_structure' | 'defeat_boss' | 'extract';
+  targetValue: number;
+  dependsOn?: string[];
+  optional?: boolean;
+}
+
+export interface MissionDef {
+  id: MissionId;
+  code: string;
+  title: string;
+  sector: string;
+  durationLabel: string;
+  briefing: string;
+  threatLevel: 'Low' | 'Moderate' | 'High' | 'Severe';
+  environmentMood: 'amber_dawn' | 'cobalt_squall' | 'ion_dusk' | 'black_zenith';
+  seed: number;
+  startingAltitude: number;
+  startingSpeed: number;
+  objectives: ObjectiveDef[];
+  waves: WaveDef[];
+  hazards: Omit<HazardZone, 'pulseTimer' | 'telegraphTimer' | 'activeFlash'>[];
+  structures: Array<Omit<StructureEntity, 'destroyed' | 'active' | 'normal'> & { normal?: Vec3 }>;
+  medalThresholds: {
+    silverScore: number;
+    goldScore: number;
+    parTimeSec: number;
+  };
+  unlockReward?: string;
+}
+
+export interface MissionRuntimeObjective extends ObjectiveDef {
+  progress: number;
+  completed: boolean;
+  failed: boolean;
+  unlocked: boolean;
+}
+
+export interface HudProjection {
+  id: string;
+  label: string;
+  x: number; // 0..1 screen normalized
+  y: number; // 0..1 screen normalized
+  leadX?: number;
+  leadY?: number;
+  leadVisible?: boolean;
+  inFront: boolean;
+  distance: number;
+  hpRatio: number;
+  shieldRatio: number;
+  locked: boolean;
+  locking: boolean;
+  isSelected: boolean;
+  friendly: boolean;
+  isObjective: boolean;
+  archetype: string;
+  maneuver?: AIManeuver;
+}
 
