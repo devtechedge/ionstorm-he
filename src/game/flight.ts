@@ -277,4 +277,288 @@ export function applyDeadZone(value: number, deadZone: number): number {
   const scaled = (abs - deadZone) / Math.max(1 - deadZone, 0.001);
   return Math.sign(value) * clamp(scaled, 0, 1);
 }
-
+
+/**
+ * Deterministic fixed-timestep simplified aerodynamic force simulation.
+ * Local aircraft frame: +X right, +Y up, -Z forward (nose).
+ * Velocity is integrated from actual thrust, aerodynamic lift, parasite/induced drag,
+ * sideforce weathercock restoring force, gravity, and optional weather wind/turbulence.
+ */
+export function stepFlightPhysics(
+  state: AircraftState,
+  input: InputFrame,
+  assists: FlightAssists,
+  params: FlightParams,
+  dt: number,
+  weather: WeatherSample = NEUTRAL_WEATHER
+): AircraftState {
+  const safeDt = clamp(dt, 0.0001, 0.05);
+
+  const throttleTarget = input.brake ? Math.min(input.throttle, 0.12) : clamp(input.throttle, 0, 1.2);
+  const throttleLerp = 1 - Math.exp(-3.8 * safeDt);
+  const nextThrottle = state.throttle + (throttleTarget - state.throttle) * throttleLerp;
+
+  const canAfterburn = state.fuel > 1.5;
+  const afterburnerActive = (input.afterburner || nextThrottle > 1.01) && canAfterburn && !input.brake;
+  const nextFuel = afterburnerActive
+    ? Math.max(0, state.fuel - 9.2 * safeDt)
+    : Math.min(100, state.fuel + 5.6 * safeDt);
+
+  // Air density & relative air velocity (accounting for wind shear)
+  const rho = computeAirDensity(state.position.y, weather.airDensityMult);
+  const airVel: Vec3 = {
+    x: state.velocity.x - weather.wind.x,
+    y: state.velocity.y - weather.wind.y,
+    z: state.velocity.z - weather.wind.z,
+  };
+  const airspeedBefore = Math.max(vecLength(airVel), 1);
+  const qBefore = 0.5 * rho * airspeedBefore * airspeedBefore;
+
+  // Control authority scales smoothly with dynamic pressure (softened at low speed / stall)
+  const qRef = 0.5 * 1.15 * params.cruiseSpeed * params.cruiseSpeed;
+  const qAuthority = clamp(Math.pow(qBefore / Math.max(qRef, 1), 0.36), 0.34, 1.3);
+  const stallAuthority = state.stalling ? 0.52 : 1.0;
+  // Overspeed stiffens roll slightly for authentic compressibility feel
+  const overspeedStiff = state.airspeed > params.overspeedThreshold ? 0.86 : 1.0;
+  const authority = qAuthority * stallAuthority * overspeedStiff;
+
+  const pitchInput = clamp(input.pitch, -1, 1);
+  const rollInput = clamp(input.roll, -1, 1);
+  const yawInput = clamp(input.yaw + assists.rudderTrim, -1, 1);
+
+  const right = getAircraftRight(state.quaternion);
+  const up = getAircraftUp(state.quaternion);
+  const forward = getAircraftForward(state.quaternion);
+
+  // Desired angular rates in local body frame
+  let targetPitchRate = pitchInput * params.pitchRate * authority;
+  let targetRollRate = -rollInput * params.rollRate * authority; // right bank -> negative Z rotation
+  let targetYawRate = -yawInput * params.yawRate * authority;
+
+  // Coordinated turn: banking gracefully induces yaw around world Y axis
+  let worldTurnRate = 0;
+  if (assists.coordinatedTurn) {
+    const bankSin = clamp(-right.y, -0.95, 0.95);
+    const speedTerm = clamp(params.cruiseSpeed / Math.max(airspeedBefore, 48), 0.48, 1.25);
+    worldTurnRate = -bankSin * 0.88 * (0.55 + 0.45 * speedTerm);
+  }
+
+  // Gentle auto-level when player releases roll stick
+  if (assists.autoLevel && Math.abs(rollInput) < 0.05 && up.y > 0.15) {
+    targetRollRate += right.y * 1.15;
+  }
+
+  // Stall protection gently reduces excessive nose-up pull at critical energy
+  if (assists.stallProtect && (airspeedBefore < params.stallSpeed + 14 || state.aoaDeg > params.stallAoADeg - 2)) {
+    if (forward.y > 0.18 && pitchInput > 0) {
+      targetPitchRate *= 0.35;
+    }
+    if (airspeedBefore < params.stallSpeed) {
+      targetPitchRate -= clamp(forward.y * 1.3 + 0.18, 0.12, 0.72);
+    }
+  }
+
+  // Structural G-load soft limiter keeps sustained pulls inside airframe envelope
+  if (state.gLoad > params.maxG * 0.92 && pitchInput > 0) {
+    targetPitchRate *= 0.55;
+  }
+
+  // Altitude floor & ceiling soft recovery
+  if (state.position.y < params.minAltitude + 115 && forward.y < 0.12) {
+    const urgency = clamp((params.minAltitude + 115 - state.position.y) / 115, 0, 1);
+    targetPitchRate += urgency * 1.75;
+  }
+  if (state.position.y > params.maxAltitude - 140 && forward.y > 0) {
+    const urgency = clamp((state.position.y - (params.maxAltitude - 140)) / 140, 0, 1);
+    targetPitchRate -= urgency * 1.45;
+  }
+
+  // Combat perimeter soft turnback
+  const horizDist = Math.hypot(state.position.x, state.position.z);
+  if (horizDist > params.arenaRadius) {
+    const toCenter = vecNormalize({ x: -state.position.x, y: 0, z: -state.position.z });
+    const crossY = forward.x * toCenter.z - forward.z * toCenter.x;
+    const edgeUrgency = clamp((horizDist - params.arenaRadius) / 480, 0, 1);
+    targetYawRate += clamp(crossY * -2.2 * edgeUrgency, -1.35, 1.35);
+    targetRollRate += clamp(crossY * -1.4 * edgeUrgency, -1.1, 1.1);
+  }
+
+  // Rotational inertia & aerodynamic damping (distinct per axis)
+  const dampPitch = 1 - Math.exp(-(params.angularDamping / params.pitchInertia) * safeDt);
+  const dampYaw = 1 - Math.exp(-(params.angularDamping / params.yawInertia) * safeDt);
+  const dampRoll = 1 - Math.exp(-(params.angularDamping / params.rollInertia) * safeDt);
+
+  let wx = state.angularVelocity.x + (targetPitchRate - state.angularVelocity.x) * dampPitch;
+  let wy = state.angularVelocity.y + (targetYawRate - state.angularVelocity.y) * dampYaw;
+  let wz = state.angularVelocity.z + (targetRollRate - state.angularVelocity.z) * dampRoll;
+
+  // Deterministic aerodynamic stall/overspeed/turbulence buffet torques
+  if (state.stalling) {
+    wx += -0.28 * safeDt;
+    wz += Math.sin(state.position.z * 0.17 + state.position.x * 0.13) * 0.85 * safeDt;
+  }
+  if (weather.turbulenceIntensity > 0.01) {
+    wx += weather.turbulence.y * 0.018 * safeDt;
+    wz += weather.turbulence.x * 0.028 * safeDt;
+  }
+
+  // Integrate orientation quaternion
+  const qWorldTurn = quatFromAxisAngle({ x: 0, y: 1, z: 0 }, worldTurnRate * safeDt);
+  const qPitch = quatFromAxisAngle({ x: 1, y: 0, z: 0 }, wx * safeDt);
+  const qYaw = quatFromAxisAngle({ x: 0, y: 1, z: 0 }, wy * safeDt);
+  const qRoll = quatFromAxisAngle({ x: 0, y: 0, z: 1 }, wz * safeDt);
+  const localIntegrated = quatMultiply(quatMultiply(quatMultiply(state.quaternion, qYaw), qPitch), qRoll);
+  const nextQuat = quatNormalize(quatMultiply(qWorldTurn, localIntegrated));
+
+  const nextFwd = getAircraftForward(nextQuat);
+  const nextUp = getAircraftUp(nextQuat);
+  const nextRight = getAircraftRight(nextQuat);
+
+  // Decompose air-relative velocity into local body axes to compute AoA and sideslip
+  const localAirVel = inverseRotateVecByQuat(airVel, nextQuat);
+  const forwardAir = Math.max(-localAirVel.z, 1);
+  const aoaRad = clamp(Math.atan2(-localAirVel.y, Math.max(forwardAir, 14)), -0.62, 0.72);
+  const sideslipRad = clamp(Math.atan2(localAirVel.x, Math.max(forwardAir, 14)), -0.5, 0.5);
+  const aoaDeg = (aoaRad * 180) / Math.PI;
+  const sideslipDeg = (sideslipRad * 180) / Math.PI;
+
+  // Aerodynamic forces: Lift (perpendicular to airflow in wing-up plane), Drag (opposite airflow)
+  const { cl, stallFactor } = computeLiftCoefficient(aoaRad, params);
+  const cd = computeDragCoefficient(cl, stallFactor, airspeedBefore, input.brake, params);
+
+  const qDynamic = 0.5 * rho * airspeedBefore * airspeedBefore;
+  const rawLiftMag = qDynamic * params.wingArea * cl;
+  // Clamp lift force to keep airframe inside structural G envelope
+  const maxLiftN = params.mass * GRAVITY * params.maxG;
+  const minLiftN = params.mass * GRAVITY * params.minG;
+  const liftMag = clamp(rawLiftMag, minLiftN, maxLiftN);
+  const dragMag = qDynamic * params.wingArea * cd;
+
+  // Airspeed unit vector & wing-lift normal perpendicular to relative wind
+  const velDir = vecNormalize(airVel);
+  const rawLiftDir = {
+    x: nextUp.x - velDir.x * vecDot(nextUp, velDir),
+    y: nextUp.y - velDir.y * vecDot(nextUp, velDir),
+    z: nextUp.z - velDir.z * vecDot(nextUp, velDir),
+  };
+  const liftDir = vecLength(rawLiftDir) > 1e-4 ? vecNormalize(rawLiftDir) : nextUp;
+
+  // Weathercock lateral restoring force dampens sideslip organically without snapping velocity
+  const sideForceMag = -qDynamic * params.wingArea * 0.42 * sideslipRad;
+
+  // Thrust along body forward axis, modulated by air density and throttle/afterburner
+  const effectiveThrottle = clamp(nextThrottle, 0, 1);
+  const idleFactor = input.brake ? 0.03 : 0.14;
+  const densityThrustFactor = clamp(0.68 + 0.32 * (rho / 1.225), 0.65, 1.05);
+  const thrustMag =
+    params.maxThrust *
+    (idleFactor + (1 - idleFactor) * effectiveThrottle) *
+    (afterburnerActive ? params.afterburnerMultiplier : 1.0) *
+    densityThrustFactor;
+
+  // Assist lift support: keeps steady level flight pleasant without canceling energy loss in steep turns
+  const trimLiftAssist =
+    assists.autoLevel && Math.abs(pitchInput) < 0.05 && Math.abs(aoaDeg) < 8 && airspeedBefore > params.stallSpeed + 8
+      ? Math.max(0, params.mass * GRAVITY * nextUp.y - liftMag) * 0.62
+      : 0;
+
+  // Total world-space acceleration F/m
+  const invMass = 1 / params.mass;
+  const fx =
+    nextFwd.x * thrustMag -
+    velDir.x * dragMag +
+    liftDir.x * (liftMag + trimLiftAssist) +
+    nextRight.x * sideForceMag +
+    weather.turbulence.x * params.mass * 0.55;
+  const fy =
+    nextFwd.y * thrustMag -
+    velDir.y * dragMag +
+    liftDir.y * (liftMag + trimLiftAssist) +
+    nextRight.y * sideForceMag -
+    params.mass * GRAVITY +
+    weather.turbulence.y * params.mass * 0.55;
+  const fz =
+    nextFwd.z * thrustMag -
+    velDir.z * dragMag +
+    liftDir.z * (liftMag + trimLiftAssist) +
+    nextRight.z * sideForceMag +
+    weather.turbulence.z * params.mass * 0.55;
+
+  let vx = state.velocity.x + fx * invMass * safeDt;
+  let vy = state.velocity.y + fy * invMass * safeDt;
+  let vz = state.velocity.z + fz * invMass * safeDt;
+
+  // Mild speed-vector cohesion keeps arcade controls responsive while preserving real inertia & AoA lag
+  const nextRawSpeed = Math.hypot(vx, vy, vz);
+  const clampedSpeed = clamp(nextRawSpeed, 28, params.maxSpeed);
+  if (nextRawSpeed > 0.01 && Math.abs(nextRawSpeed - clampedSpeed) > 0.01) {
+    const s = clampedSpeed / nextRawSpeed;
+    vx *= s;
+    vy *= s;
+    vz *= s;
+  }
+
+  // Integrate position
+  const px = state.position.x + vx * safeDt;
+  let py = state.position.y + vy * safeDt;
+  const pz = state.position.z + vz * safeDt;
+
+  if (py < params.minAltitude) {
+    py = params.minAltitude;
+    if (vy < 0) vy = 0;
+  } else if (py > params.maxAltitude) {
+    py = params.maxAltitude;
+    if (vy > 0) vy = 0;
+  }
+
+  // Actual normal G-load experienced by pilot & airframe
+  const dvx = (vx - state.velocity.x) / safeDt;
+  const dvy = (vy - state.velocity.y) / safeDt + GRAVITY;
+  const dvz = (vz - state.velocity.z) / safeDt;
+  const normalAccel = dvx * nextUp.x + dvy * nextUp.y + dvz * nextUp.z;
+  const gLerp = 1 - Math.exp(-8.5 * safeDt);
+  const gLoad = clamp(state.gLoad + (normalAccel / GRAVITY - state.gLoad) * gLerp, params.minG, params.maxG);
+
+  // Stall detection considers BOTH low airspeed AND high AoA
+  const stalling = clampedSpeed < params.stallSpeed || (Math.abs(aoaDeg) > params.stallAoADeg && clampedSpeed < params.cruiseSpeed * 0.95);
+  const overspeed = clampedSpeed > params.overspeedThreshold;
+
+  // Telemetry angles
+  const headingRad = Math.atan2(-nextFwd.x, -nextFwd.z);
+  const headingDeg = (((headingRad * 180) / Math.PI) % 360 + 360) % 360;
+  const pitchDeg = (Math.asin(clamp(nextFwd.y, -1, 1)) * 180) / Math.PI;
+  const rollDeg = (Math.atan2(nextRight.y, nextUp.y) * 180) / Math.PI;
+
+  const surfLerp = 1 - Math.exp(-12 * safeDt);
+
+  return {
+    position: { x: px, y: py, z: pz },
+    prevPosition: { ...state.position },
+    velocity: { x: vx, y: vy, z: vz },
+    quaternion: nextQuat,
+    prevQuaternion: { ...state.quaternion },
+    angularVelocity: { x: wx, y: wy, z: wz },
+    airspeed: clampedSpeed,
+    altitude: py,
+    headingDeg,
+    pitchDeg,
+    rollDeg,
+    throttle: nextThrottle,
+    afterburner: afterburnerActive,
+    aoaDeg,
+    sideslipDeg,
+    gLoad,
+    dynamicPressureKpa: qDynamic / 1000,
+    airDensityKgM3: rho,
+    liftForceN: liftMag,
+    dragForceN: dragMag,
+    energy: py + (clampedSpeed * clampedSpeed) / (2 * GRAVITY),
+    verticalSpeedMps: vy,
+    stalling,
+    overspeed,
+    fuel: nextFuel,
+    controlSurfacePitch: state.controlSurfacePitch + (pitchInput - state.controlSurfacePitch) * surfLerp,
+    controlSurfaceRoll: state.controlSurfaceRoll + (rollInput - state.controlSurfaceRoll) * surfLerp,
+    controlSurfaceYaw: state.controlSurfaceYaw + (yawInput - state.controlSurfaceYaw) * surfLerp,
+  };
+}
