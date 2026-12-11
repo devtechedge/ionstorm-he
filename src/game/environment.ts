@@ -400,4 +400,266 @@ export function buildMissionEnvironment(mission: MissionDef): BuiltEnvironment {
 
   return { group, cloudSea, cloudSeaMat, cloudMesh, animatedParts, baseFogDensity: p.fogDensity, dispose };
 }
-
+
+function addMissionLandmarks(
+  missionId: MissionId,
+  group: THREE.Group,
+  metalMat: THREE.MeshStandardMaterial,
+  braceMat: THREE.MeshStandardMaterial,
+  animatedParts: THREE.Object3D[],
+  rng: () => number
+): void {
+  const cyanMat = new THREE.MeshBasicMaterial({ color: 0x22d3ee, transparent: true, opacity: 0.72 });
+  const violetMat = new THREE.MeshBasicMaterial({ color: 0xd946ef, transparent: true, opacity: 0.68 });
+  const amberMat = new THREE.MeshBasicMaterial({ color: 0xf5a524, transparent: true, opacity: 0.76 });
+
+  if (missionId === 'redline') {
+    // Distant monumental Veyra orbital lift spire & subtle high horizon arc framing dawn corridor
+    const lift = createSpire(metalMat, cyanMat, -520, -2950, 3600, 20, 48);
+    group.add(lift);
+    const farArc = new THREE.Mesh(
+      new THREE.TorusGeometry(4200, 18, 6, 48, Math.PI * 0.72),
+      new THREE.MeshBasicMaterial({ color: 0x26446b, transparent: true, opacity: 0.42 })
+    );
+    farArc.position.set(0, 1180, -1400);
+    farArc.rotation.x = Math.PI * 0.44;
+    farArc.rotation.z = -0.3;
+    group.add(farArc);
+
+    // Paired cross-braced relay gantries & skyway approach arches reading cleanly from afar
+    for (let i = 0; i < 4; i++) {
+      const z = -220 - i * 440;
+      const archHalfW = 390;
+      [-archHalfW, archHalfW].forEach((x) => {
+        const pylon = new THREE.Group();
+        const mast = new THREE.Mesh(new THREE.CylinderGeometry(8, 20, 680, 8), metalMat);
+        mast.position.y = 330;
+        pylon.add(mast);
+        // Structural side fin & beacon collar
+        const crossArm = new THREE.Mesh(new THREE.BoxGeometry(58, 10, 14), braceMat);
+        crossArm.position.y = 520;
+        pylon.add(crossArm);
+        const collar = new THREE.Mesh(new THREE.TorusGeometry(22, 3, 6, 16), cyanMat);
+        collar.rotation.x = Math.PI / 2;
+        collar.position.y = 640;
+        pylon.add(collar);
+        const beacon = new THREE.Mesh(new THREE.SphereGeometry(11, 10, 10), i % 2 === 0 ? cyanMat : amberMat);
+        beacon.position.y = 678;
+        pylon.add(beacon);
+        pylon.position.set(x, 0, z);
+        group.add(pylon);
+      });
+
+      // Overhead skyway arch spanning between paired gantries
+      const arch = new THREE.Mesh(
+        new THREE.TorusGeometry(archHalfW, 7.5, 6, 36, Math.PI),
+        new THREE.MeshBasicMaterial({ color: i % 2 === 0 ? 0x3f75a8 : 0x2e567d, transparent: true, opacity: 0.56 })
+      );
+      arch.position.set(0, 490, z);
+      group.add(arch);
+      // Glowing crown marker on each corridor arch
+      const marker = new THREE.Mesh(new THREE.BoxGeometry(36, 8, 12), cyanMat);
+      marker.position.set(0, 490 + archHalfW, z);
+      group.add(marker);
+    }
+  } else if (missionId === 'cloudbreak') {
+    // Imposing cobalt squall environment: dark rain curtains + braced industrial mooring rigs anchored to platform
+    const rainMat = new THREE.MeshBasicMaterial({
+      color: 0x162942,
+      transparent: true,
+      opacity: 0.28,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const cableMat = new THREE.MeshBasicMaterial({ color: 0x4b6a8a, transparent: true, opacity: 0.55 });
+    const platCenter = new THREE.Vector3(0, 390, -680);
+
+    for (let i = 0; i < 6; i++) {
+      const ang = (i / 6) * Math.PI * 2;
+      const dist = 560 + (i % 2) * 140;
+      const bx = Math.cos(ang) * dist;
+      const bz = -680 + Math.sin(ang) * dist;
+      const buoy = new THREE.Group();
+      const tower = new THREE.Mesh(new THREE.CylinderGeometry(14, 30, 560, 8), metalMat);
+      tower.position.y = 260;
+      buoy.add(tower);
+      // Heavy industrial lattice platform cap
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(74, 18, 74), braceMat);
+      cap.position.y = 480;
+      buoy.add(cap);
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(42, 3.6, 6, 18), amberMat);
+      ring.rotation.x = Math.PI / 2;
+      ring.position.y = 505;
+      buoy.add(ring);
+      animatedParts.push(ring);
+      buoy.position.set(bx, 0, bz);
+      group.add(buoy);
+
+      // Exact tension cable linking mooring rig cap toward Solis Platform apron
+      const cableEnd = platCenter.clone().add(new THREE.Vector3(Math.cos(ang) * 140, 0, Math.sin(ang) * 140));
+      group.add(createSpanBeam(new THREE.Vector3(bx, 470, bz), cableEnd, 2.5, 2.5, cableMat));
+
+      // Tall storm rain-curtain squall shaft descending behind each mooring buoy
+      const curtain = new THREE.Mesh(new THREE.CylinderGeometry(135, 190, 920, 10, 1, true), rainMat);
+      curtain.position.set(bx * 1.48, 420, -680 + Math.sin(ang) * dist * 1.48);
+      group.add(curtain);
+    }
+  } else if (missionId === 'ion_divide') {
+    // Monumental Storm Harvester basin: dual counter-rotating collector halos + 6 braced capacitor pylons
+    const hub = new THREE.Vector3(0, 610, -960);
+    const haloOuter = new THREE.Mesh(new THREE.TorusGeometry(640, 10, 8, 56), violetMat);
+    haloOuter.rotation.x = Math.PI / 2;
+    haloOuter.position.set(0, 740, -960);
+    group.add(haloOuter);
+    animatedParts.push(haloOuter);
+
+    const haloInner = new THREE.Mesh(
+      new THREE.TorusGeometry(320, 5.5, 8, 40),
+      new THREE.MeshBasicMaterial({ color: 0xf43f5e, transparent: true, opacity: 0.45 })
+    );
+    haloInner.rotation.x = Math.PI / 2;
+    haloInner.position.set(0, 520, -960);
+    group.add(haloInner);
+    animatedParts.push(haloInner);
+
+    for (let i = 0; i < 6; i++) {
+      const ang = (i / 6) * Math.PI * 2;
+      const r = 640;
+      const tx = Math.cos(ang) * r;
+      const tz = -960 + Math.sin(ang) * r;
+      const tower = new THREE.Group();
+      const body = new THREE.Mesh(new THREE.CylinderGeometry(15, 38, 1020, 8), metalMat);
+      body.position.y = 495;
+      tower.add(body);
+      // Secondary armored transformer fins
+      for (let f = 0; f < 3; f++) {
+        const fa = (f / 3) * Math.PI * 2;
+        const fin = new THREE.Mesh(new THREE.BoxGeometry(10, 320, 48), braceMat);
+        fin.position.set(Math.cos(fa) * 28, 540, Math.sin(fa) * 28);
+        fin.rotation.y = -fa;
+        tower.add(fin);
+      }
+      for (let k = 0; k < 3; k++) {
+        const coil = new THREE.Mesh(new THREE.TorusGeometry(44 - k * 7, 3.8, 8, 22), violetMat);
+        coil.rotation.x = Math.PI / 2;
+        coil.position.y = 420 + k * 145;
+        tower.add(coil);
+        animatedParts.push(coil);
+      }
+      tower.position.set(tx, 0, tz);
+      group.add(tower);
+
+      // Exact endpoint-anchored structural conduit linking outer ring to Storm Harvester crown
+      if (i % 2 === 0) {
+        group.add(createSpanBeam(new THREE.Vector3(tx, 740, tz), hub, 7, 7, violetMat));
+        // Secondary lower structural truss brace
+        group.add(
+          createSpanBeam(new THREE.Vector3(tx, 460, tz), new THREE.Vector3(0, 460, -960), 6, 8, braceMat)
+        );
+      }
+    }
+  } else if (missionId === 'black_zenith') {
+    // Rich upper-atmosphere starfield (420 stars across dual magnitude sizes)
+    const starPositions = new Float32Array(420 * 3);
+    for (let i = 0; i < 420; i++) {
+      const theta = rng() * Math.PI * 2;
+      const phi = rng() * Math.PI * 0.44;
+      const rad = 4700;
+      starPositions[i * 3] = Math.sin(phi) * Math.cos(theta) * rad;
+      starPositions[i * 3 + 1] = 850 + Math.cos(phi) * rad * 0.72;
+      starPositions[i * 3 + 2] = Math.sin(phi) * Math.sin(theta) * rad - 800;
+    }
+    const starGeo = new THREE.BufferGeometry();
+    starGeo.setAttribute('position', new THREE.BufferAttribute(starPositions, 3));
+    const stars = new THREE.Points(
+      starGeo,
+      new THREE.PointsMaterial({ color: 0xe2eeff, size: 16, transparent: true, opacity: 0.85, sizeAttenuation: true })
+    );
+    group.add(stars);
+
+    // Broken upper orbital station ring segments (gives dramatic scale without plain single torus)
+    const ringMat = new THREE.MeshStandardMaterial({
+      color: 0x33476b,
+      emissive: 0x1e2948,
+      emissiveIntensity: 0.45,
+      roughness: 0.5,
+      metalness: 0.75,
+    });
+    for (let seg = 0; seg < 4; seg++) {
+      const arc = new THREE.Mesh(new THREE.TorusGeometry(3900, 34, 8, 28, Math.PI * 0.36), ringMat);
+      arc.position.set(0, 1480, -650);
+      arc.rotation.x = Math.PI * 0.43;
+      arc.rotation.z = seg * (Math.PI * 0.5) + 0.18;
+      group.add(arc);
+    }
+
+    // Colossal cross-braced orbital lift buttresses linked accurately to central tether
+    const centerAnchorTop = new THREE.Vector3(0, 1220, -1650);
+    const centerAnchorMid = new THREE.Vector3(0, 740, -1650);
+    const buttressCount = 4;
+    for (let i = 0; i < buttressCount; i++) {
+      const ang = (i / buttressCount) * Math.PI * 2 + Math.PI / 4;
+      const bx = Math.cos(ang) * 820;
+      const bz = -1650 + Math.sin(ang) * 820;
+      const buttress = createSpire(metalMat, violetMat, bx, bz, 2500, 16, 40);
+      group.add(buttress);
+      const gateRing = new THREE.Mesh(new THREE.TorusGeometry(98, 6, 8, 24), violetMat);
+      gateRing.position.set(bx, 820, bz);
+      gateRing.rotation.x = Math.PI / 2;
+      group.add(gateRing);
+      animatedParts.push(gateRing);
+
+      // Exact endpoint-anchored upper & mid horizontal truss ribs linking buttress to central lift tether
+      group.add(createSpanBeam(new THREE.Vector3(bx, 1220, bz), centerAnchorTop, 16, 12, braceMat));
+      group.add(createSpanBeam(new THREE.Vector3(bx, 740, bz), centerAnchorMid, 12, 10, metalMat));
+    }
+
+    // Varied floating industrial wreckage plates & structural beams in orbital blockade field
+    const debrisGeo = new THREE.BoxGeometry(1, 1, 1);
+    const debrisMesh = new THREE.InstancedMesh(debrisGeo, braceMat, 64);
+    const m = new THREE.Matrix4();
+    const q = new THREE.Quaternion();
+    const p = new THREE.Vector3();
+    const s = new THREE.Vector3();
+    const dc = new THREE.Color();
+    for (let i = 0; i < 64; i++) {
+      const a = rng() * Math.PI * 2;
+      const rad = 520 + rng() * 1200;
+      p.set(Math.cos(a) * rad, 440 + rng() * 760, -1420 + Math.sin(a) * rad);
+      q.setFromEuler(new THREE.Euler(rng() * Math.PI, rng() * Math.PI, rng() * Math.PI));
+      const plate = i % 3 === 0;
+      s.set(plate ? 34 + rng() * 38 : 10 + rng() * 18, plate ? 4 + rng() * 6 : 8 + rng() * 18, 20 + rng() * 48);
+      m.compose(p, q, s);
+      debrisMesh.setMatrixAt(i, m);
+      dc.setHex(i % 4 === 0 ? 0x4b5e7a : 0x263248);
+      debrisMesh.setColorAt(i, dc);
+    }
+    debrisMesh.instanceMatrix.needsUpdate = true;
+    if (debrisMesh.instanceColor) debrisMesh.instanceColor.needsUpdate = true;
+    debrisMesh.computeBoundingSphere();
+    group.add(debrisMesh);
+  }
+}
+
+function createSpire(
+  hullMat: THREE.Material,
+  glowMat: THREE.Material,
+  x: number,
+  z: number,
+  height: number,
+  topR: number,
+  botR: number
+): THREE.Group {
+  const g = new THREE.Group();
+  const spine = new THREE.Mesh(new THREE.CylinderGeometry(topR, botR, height, 10), hullMat);
+  spine.position.y = height * 0.48;
+  g.add(spine);
+  for (let frac = 0.2; frac <= 0.8; frac += 0.2) {
+    const collar = new THREE.Mesh(new THREE.TorusGeometry(botR * 1.9, 5, 6, 20), glowMat);
+    collar.rotation.x = Math.PI / 2;
+    collar.position.y = height * frac;
+    g.add(collar);
+  }
+  g.position.set(x, 0, z);
+  return g;
+}
