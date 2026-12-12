@@ -290,4 +290,197 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   updateLiveMfds(pack, null);
   return pack;
 }
-
+
+/**
+ * Redraws all 3 cockpit MFDs from live simulation telemetry (called ~6-8 Hz in cockpit mode).
+ */
+export function updateLiveMfds(tex: ProceduralTexturePack, hud: HudSnapshot | null): void {
+  const drawFrame = (ctx: CanvasRenderingContext2D, title: string) => {
+    ctx.fillStyle = '#040c17';
+    ctx.fillRect(0, 0, 256, 256);
+    // Subtle phosphor grid tint
+    ctx.strokeStyle = 'rgba(34, 211, 238, 0.08)';
+    ctx.lineWidth = 1;
+    for (let i = 32; i < 256; i += 32) {
+      ctx.beginPath();
+      ctx.moveTo(i, 36);
+      ctx.lineTo(i, 248);
+      ctx.moveTo(8, i);
+      ctx.lineTo(248, i);
+      ctx.stroke();
+    }
+    ctx.fillStyle = 'rgba(14, 116, 144, 0.22)';
+    ctx.fillRect(6, 6, 244, 30);
+    ctx.strokeStyle = 'rgba(34, 211, 238, 0.52)';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(4, 4, 248, 248);
+    ctx.fillStyle = '#38e8ff';
+    ctx.font = 'bold 17px monospace';
+    ctx.fillText(title, 14, 27);
+  };
+
+  // LEFT MFD: Live Tactical Radar + rotating sweep line + RWR warning arcs
+  const lc = tex.liveMfds.leftCtx;
+  drawFrame(lc, 'TAC-RDR');
+  lc.strokeStyle = 'rgba(34,211,238,0.34)';
+  lc.lineWidth = 2;
+  [36, 68, 100].forEach((r) => {
+    lc.beginPath();
+    lc.arc(128, 140, r, 0, Math.PI * 2);
+    lc.stroke();
+  });
+  // Compass ticks around outer ring
+  for (let i = 0; i < 12; i++) {
+    const a = (i * Math.PI) / 6;
+    const inner = i % 3 === 0 ? 90 : 95;
+    lc.beginPath();
+    lc.moveTo(128 + Math.cos(a) * inner, 140 + Math.sin(a) * inner);
+    lc.lineTo(128 + Math.cos(a) * 102, 140 + Math.sin(a) * 102);
+    lc.stroke();
+  }
+  lc.beginPath();
+  lc.moveTo(128, 40);
+  lc.lineTo(128, 240);
+  lc.moveTo(28, 140);
+  lc.lineTo(228, 140);
+  lc.stroke();
+  // Animated subtle radar sweep line
+  const sweepAng = (Date.now() * 0.0022) % (Math.PI * 2);
+  lc.strokeStyle = 'rgba(56, 232, 255, 0.55)';
+  lc.lineWidth = 2;
+  lc.beginPath();
+  lc.moveTo(128, 140);
+  lc.lineTo(128 + Math.cos(sweepAng) * 100, 140 + Math.sin(sweepAng) * 100);
+  lc.stroke();
+  // Ownship chevron
+  lc.fillStyle = '#e0f7ff';
+  lc.beginPath();
+  lc.moveTo(128, 132);
+  lc.lineTo(121, 146);
+  lc.lineTo(135, 146);
+  lc.closePath();
+  lc.fill();
+  if (hud) {
+    for (const c of hud.radarContacts) {
+      const px = 128 + c.dx * 94;
+      const py = 140 + c.dz * 94;
+      lc.fillStyle = c.missile ? '#facc15' : c.friendly ? '#22d3ee' : c.boss ? '#fb7185' : c.selected ? '#ffffff' : '#e879f9';
+      const sz = c.boss ? 11 : c.selected ? 9 : 7;
+      lc.fillRect(px - sz / 2, py - sz / 2, sz, sz);
+      if (c.selected) {
+        lc.strokeStyle = '#38e8ff';
+        lc.lineWidth = 2;
+        lc.strokeRect(px - 8, py - 8, 16, 16);
+      }
+    }
+    for (const t of hud.rwrThreats) {
+      const rad = ((t.angleDeg - 90) * Math.PI) / 180;
+      lc.strokeStyle = t.kind === 'missile' ? '#fb7185' : '#f5a524';
+      lc.lineWidth = 6;
+      lc.beginPath();
+      lc.arc(128, 140, 105, rad - 0.2, rad + 0.2);
+      lc.stroke();
+    }
+    lc.fillStyle = '#e2f7ff';
+    lc.font = 'bold 15px monospace';
+    lc.fillText(`HDG ${String(hud.headingDeg).padStart(3, '0')}°`, 164, 27);
+  }
+  tex.mfdLeft.needsUpdate = true;
+
+  // CENTER MFD: Live Artificial Horizon (pitch/roll ladder + labels) + G / AoA / Energy
+  const cc = tex.liveMfds.centerCtx;
+  drawFrame(cc, 'ATT / E-M');
+  const pitchPx = hud ? hud.pitchDeg * 1.45 : 0;
+  const rollRad = hud ? (-hud.rollDeg * Math.PI) / 180 : 0;
+  cc.save();
+  cc.beginPath();
+  cc.rect(18, 44, 220, 158);
+  cc.clip();
+  cc.translate(128, 123);
+  cc.rotate(rollRad);
+  cc.translate(0, pitchPx);
+  cc.fillStyle = 'rgba(14, 116, 178, 0.42)';
+  cc.fillRect(-200, -190, 400, 190);
+  cc.fillStyle = 'rgba(180, 104, 34, 0.38)';
+  cc.fillRect(-200, 0, 400, 190);
+  cc.strokeStyle = '#38e8ff';
+  cc.lineWidth = 3;
+  cc.beginPath();
+  cc.moveTo(-170, 0);
+  cc.lineTo(170, 0);
+  cc.stroke();
+  cc.strokeStyle = 'rgba(255,255,255,0.6)';
+  cc.fillStyle = 'rgba(226,247,255,0.85)';
+  cc.font = '11px monospace';
+  cc.lineWidth = 2;
+  [-30, -15, 15, 30].forEach((p) => {
+    const y = -p * 1.45;
+    cc.beginPath();
+    cc.moveTo(-28, y);
+    cc.lineTo(-10, y);
+    cc.moveTo(10, y);
+    cc.lineTo(28, y);
+    cc.stroke();
+    cc.fillText(`${Math.abs(p)}`, 32, y + 4);
+  });
+  cc.restore();
+  cc.strokeStyle = 'rgba(34,211,238,0.45)';
+  cc.lineWidth = 2;
+  cc.strokeRect(18, 44, 220, 158);
+  // Fixed boresight gull-wing
+  cc.strokeStyle = '#f5a524';
+  cc.lineWidth = 3.5;
+  cc.beginPath();
+  cc.moveTo(92, 123);
+  cc.lineTo(116, 123);
+  cc.lineTo(128, 132);
+  cc.lineTo(140, 123);
+  cc.lineTo(164, 123);
+  cc.stroke();
+  // Bottom telemetry readout bar
+  cc.fillStyle = '#071829';
+  cc.fillRect(16, 210, 224, 34);
+  cc.fillStyle = '#e2f7ff';
+  cc.font = 'bold 16px monospace';
+  if (hud) {
+    cc.fillText(`${hud.gLoad.toFixed(1)}G`, 22, 233);
+    cc.fillStyle = hud.aoaDeg > 16 ? '#fb7185' : '#38e8ff';
+    cc.fillText(`A${hud.aoaDeg}°`, 96, 233);
+    cc.fillStyle = '#fbbf24';
+    cc.fillText(`M${hud.mach.toFixed(2)}`, 172, 233);
+  }
+  tex.mfdCenter.needsUpdate = true;
+
+  // RIGHT MFD: Live Systems & Ordnance Status with crisp numeric percentages
+  const rc = tex.liveMfds.rightCtx;
+  drawFrame(rc, 'ORD / SYS');
+  const bars = hud
+    ? [
+        { label: 'SHD', pct: hud.shieldPct / 100, y: 76, col: '#22d3ee' },
+        { label: 'HUL', pct: hud.hullPct / 100, y: 114, col: hud.hullPct < 30 ? '#fb7185' : '#f5a524' },
+        { label: 'ION', pct: hud.ionChargePct / 100, y: 152, col: '#38bdf8' },
+        { label: 'TMP', pct: hud.cannonHeatPct / 100, y: 190, col: hud.cannonOverheated ? '#fb7185' : '#fbbf24' },
+        { label: 'FUL', pct: hud.fuelPct / 100, y: 228, col: '#34d399' },
+      ]
+    : [
+        { label: 'SHD', pct: 1, y: 76, col: '#22d3ee' },
+        { label: 'HUL', pct: 1, y: 114, col: '#f5a524' },
+        { label: 'ION', pct: 1, y: 152, col: '#38bdf8' },
+        { label: 'TMP', pct: 0.1, y: 190, col: '#fbbf24' },
+        { label: 'FUL', pct: 1, y: 228, col: '#34d399' },
+      ];
+  bars.forEach((b) => {
+    const clamped = Math.max(0, Math.min(1, b.pct));
+    rc.fillStyle = '#cbd5e1';
+    rc.font = 'bold 15px monospace';
+    rc.fillText(b.label, 14, b.y);
+    rc.fillStyle = 'rgba(255,255,255,0.12)';
+    rc.fillRect(58, b.y - 14, 134, 17);
+    rc.fillStyle = b.col;
+    rc.fillRect(58, b.y - 14, 134 * clamped, 17);
+    rc.fillStyle = '#f1f5f9';
+    rc.font = 'bold 14px monospace';
+    rc.fillText(`${Math.round(clamped * 100)}%`, 199, b.y);
+  });
+  tex.mfdRight.needsUpdate = true;
+}
