@@ -1452,4 +1452,488 @@ export class IonstormEngine {
         for (let s = 0; s < shots; s++) {
           const spread = (s - (shots - 1) * 0.5) * 0.08;
           this.spawnProjectile(
-            e.id,
+            e.id,
+            Boolean(e.isFriendly),
+            e.isFriendly ? 'cannon' : spec.projectileKind,
+            { x: e.position.x + dir.x * (e.radius + 4), y: e.position.y, z: e.position.z + dir.z * (e.radius + 4) },
+            { x: (dir.x + spread) * sp, y: dir.y * sp, z: (dir.z - spread * 0.5) * sp },
+            spec.projectileDamage,
+            1.0,
+            2.9,
+            spec.projectileKind === 'boss_orb' ? 7 : 4.2
+          );
+        }
+      }
+
+      if (decision.fireMissile && !e.isFriendly) {
+        this.spawnMissile(e.id, false, e.position, e.quaternion, e.speed + 60, 'player');
+      }
+
+      // Remove destroyed craft after KO tumble finishes
+      if (e.hp <= 0 && e.koTimer <= 0) {
+        const rig = this.enemyRigs.get(e.id);
+        if (rig) {
+          this.enemyGroup.remove(rig.root);
+          this.enemyRigs.delete(e.id);
+        }
+        this.enemies.splice(i, 1);
+      }
+    }
+
+    // Update projectiles & swept collisions
+    this.updateProjectiles(dt);
+
+    // Update guided missiles
+    this.updateMissiles(dt);
+
+    // Update flares
+    for (const fl of this.flares) {
+      if (!fl.active) continue;
+      fl.life += dt;
+      fl.position.x += fl.velocity.x * dt;
+      fl.position.y += fl.velocity.y * dt;
+      fl.position.z += fl.velocity.z * dt;
+      fl.velocity.y -= 18 * dt;
+      if (fl.life >= fl.maxLife) {
+        fl.active = false;
+        const m = this.flareMeshes.get(fl.id);
+        if (m) {
+          this.flareGroup.remove(m);
+          this.flareMeshes.delete(fl.id);
+        }
+      }
+    }
+
+    this.evaluateWaves(dt);
+    this.evaluateObjectives();
+
+    // Record bounded replay ring buffer frame (~15 Hz)
+    this.replay.maybeRecordFrame(dt, () => ({
+      timeSec: this.elapsedMissionSec,
+      playerPos: { ...this.aircraft.position },
+      playerQuat: { ...this.aircraft.quaternion },
+      afterburner: this.aircraft.afterburner,
+      rollInput: this.aircraft.controlSurfaceRoll,
+      pitchInput: this.aircraft.controlSurfacePitch,
+      yawInput: this.aircraft.controlSurfaceYaw,
+      throttle: this.aircraft.throttle,
+      hullRatio: clamp(this.vitals.hull / Math.max(1, this.vitals.maxHull), 0, 1),
+      shieldRatio: clamp(this.vitals.shield / Math.max(1, this.vitals.maxShield), 0, 1),
+      enemies: this.enemies.map((e) => ({
+        id: e.id,
+        archetype: e.archetype,
+        isFriendly: Boolean(e.isFriendly),
+        pos: { ...e.position },
+        quat: { ...e.quaternion },
+        hpRatio: clamp(e.hp / Math.max(1, e.maxHp), 0, 1),
+        shieldRatio: e.maxShield > 0 ? clamp(e.shield / e.maxShield, 0, 1) : 0,
+        cloakActive: e.cloakActive,
+        bossPhase: e.bossPhase,
+        destroyedComponentIds: e.components.filter((c) => c.destroyed).map((c) => c.id),
+        koTimer: e.koTimer,
+      })),
+      missiles: this.missiles
+        .filter((m) => m.active)
+        .map((m) => ({
+          id: m.id,
+          friendly: m.friendly,
+          pos: { ...m.position },
+          quat: { ...m.quaternion },
+          spoofed: m.spoofedByFlareId !== null,
+        })),
+      projectiles: this.projectiles
+        .filter((p) => p.active)
+        .slice(0, 28)
+        .map((p) => ({
+          id: p.id,
+          kind: p.kind,
+          friendly: p.friendly,
+          pos: { ...p.position },
+          vel: { ...p.velocity },
+        })),
+      structures: this.structures.map((st) => ({
+        id: st.id,
+        destroyed: st.kind === 'relay_ring' ? this.passedRings.has(st.id) : st.destroyed,
+        hpRatio: clamp(st.hp / Math.max(1, st.maxHp), 0, 1),
+      })),
+    }));
+
+    // Update continuous Web Audio synthesizer
+    const incomingMissile = this.missiles.some((m) => m.active && !m.friendly && m.targetId === 'player');
+    this.audio.updateContinuous(
+      true,
+      clamp(this.aircraft.airspeed / DEFAULT_FLIGHT_PARAMS.maxSpeed, 0, 1),
+      this.aircraft.afterburner,
+      this.weapons.lockStatus,
+      incomingMissile,
+      dt
+    );
+  }
+
+  private updateStructures(dt: number): void {
+    const allPrimaryDone = this.objectives
+      .filter((o) => !o.optional && o.kind !== 'extract')
+      .every((o) => o.completed);
+
+    for (const st of this.structures) {
+      if (st.kind === 'relay_ring' && !this.passedRings.has(st.id)) {
+        const cross = checkOrientedGateCrossing(this.aircraft.prevPosition, this.aircraft.position, st, 12);
+        if (cross.crossed) {
+          this.passedRings.add(st.id);
+          this.score += 150;
+          this.radioMessage = `${st.name} cleared.`;
+          this.radioTimer = 2.6;
+          this.spawnBurst(st.position, 14, 0x22d3ee, 95, 2.2);
+          this.audio.playHit(true);
+          this.replay.recordEvent(this.elapsedMissionSec, 'gate_clear', st.name);
+          const mesh = this.structureMeshes.get(st.id);
+          if (mesh) mesh.visible = false;
+        } else if (cross.wrongDirection && this.wrongDirWarnCooldown <= 0) {
+          this.wrongDirWarnCooldown = 2.5;
+          this.radioMessage = `Reverse transit on ${st.name} - approach from south!`;
+          this.radioTimer = 2.8;
+        }
+      }
+
+      if (st.kind === 'extraction_gate') {
+        st.active = allPrimaryDone;
+        const mesh = this.structureMeshes.get(st.id);
+        if (mesh) {
+          mesh.visible = true;
+          mesh.rotation.z += dt * (allPrimaryDone ? 1.4 : 0.2);
+        }
+        if (allPrimaryDone) {
+          const cross = checkOrientedGateCrossing(this.aircraft.prevPosition, this.aircraft.position, st, 22);
+          const dist = Math.hypot(
+            this.aircraft.position.x - st.position.x,
+            this.aircraft.position.y - st.position.y,
+            this.aircraft.position.z - st.position.z
+          );
+          if (cross.crossed || dist < st.radius * 0.72) {
+            this.extracted = true;
+            this.score += 500;
+            this.replay.recordEvent(this.elapsedMissionSec, 'gate_clear', 'EXTRACTED');
+            this.finishMission(true, 'Extraction gate reached. Veyra corridor secured.');
+          }
+        }
+      }
+
+      if (st.kind === 'harvester' && !st.destroyed) {
+        const mesh = this.structureMeshes.get(st.id);
+        if (mesh) mesh.rotation.y += dt * 0.45;
+      }
+    }
+  }
+
+  private updateProjectiles(dt: number): void {
+    for (let i = 0; i < this.projectiles.length; i++) {
+      const p = this.projectiles[i];
+      if (!p.active) continue;
+      p.life += dt;
+      if (p.life >= p.maxLife) {
+        p.active = false;
+        continue;
+      }
+      p.prevPosition.x = p.position.x;
+      p.prevPosition.y = p.position.y;
+      p.prevPosition.z = p.position.z;
+      p.position.x += p.velocity.x * dt;
+      p.position.y += p.velocity.y * dt;
+      p.position.z += p.velocity.z * dt;
+
+      if (p.friendly) {
+        // Test against enemy craft & rotated components (swept segment test)
+        let hit = false;
+        for (const e of this.enemies) {
+          if (e.isFriendly || e.koTimer > 0) continue;
+          const compHit = testSweptComponentHit(p.prevPosition, p.position, p.radius, e);
+          if (compHit) {
+            this.damageEnemy(e, p.prevPosition, p.position, p.damage, p.shieldMultiplier, p.ownerId === 'player', false, compHit.id);
+            hit = true;
+            break;
+          }
+          const hitRad = e.radius + p.radius;
+          if (segmentPointDistanceSq(p.prevPosition, p.position, e.position) <= hitRad * hitRad) {
+            this.damageEnemy(e, p.prevPosition, p.position, p.damage, p.shieldMultiplier, p.ownerId === 'player', false, null);
+            hit = true;
+            break;
+          }
+        }
+        // Test against hostile structures (harvester)
+        if (!hit) {
+          for (const st of this.structures) {
+            if (st.friendly || st.destroyed) continue;
+            const r = st.radius + p.radius;
+            if (segmentPointDistanceSq(p.prevPosition, p.position, st.position) <= r * r) {
+              st.hp = Math.max(0, st.hp - p.damage);
+              this.spawnBurst(p.position, 6, 0xd946ef, 80, 1.8);
+              if (p.ownerId === 'player') {
+                this.shotsHit++;
+                this.hitMarkerTimer = 0.14;
+                this.audio.playHit(true);
+              }
+              if (st.hp <= 0) {
+                st.destroyed = true;
+                this.score += 1200;
+                this.spawnBurst(st.position, 36, 0xd946ef, 220, 4.8);
+                this.audio.playExplosion(true);
+                this.hitstopTimer = 0.06;
+                const sm = this.structureMeshes.get(st.id);
+                if (sm) sm.visible = false;
+                this.radioMessage = `${st.name} destroyed!`;
+                this.radioTimer = 4.2;
+              }
+              hit = true;
+              break;
+            }
+          }
+        }
+        if (hit) p.active = false;
+      } else {
+        // Enemy shot vs player
+        if (segmentPointDistanceSq(p.prevPosition, p.position, this.aircraft.position) <= (11 + p.radius) ** 2) {
+          this.damagePlayer(p.damage, p.prevPosition, true);
+          p.active = false;
+          continue;
+        }
+        // Enemy shot vs friendly defendable platform
+        for (const st of this.structures) {
+          if (!st.friendly || st.kind !== 'platform' || st.destroyed) continue;
+          if (segmentPointDistanceSq(p.prevPosition, p.position, st.position) <= (st.radius + p.radius) ** 2) {
+            st.hp = Math.max(0, st.hp - p.damage * 1.15);
+            this.spawnBurst(p.position, 5, 0xf5a524, 65, 1.5);
+            if (st.hp <= 0) {
+              st.destroyed = true;
+              this.spawnBurst(st.position, 40, 0xf5a524, 240, 5.2);
+              this.finishMission(false, `${st.name} was destroyed.`);
+            }
+            p.active = false;
+            break;
+          }
+        }
+      }
+    }
+  }
+
+  private updateMissiles(dt: number): void {
+    for (const m of this.missiles) {
+      if (!m.active) continue;
+      let targetPos: Vec3 | null = null;
+      let targetVel: Vec3 | null = null;
+      if (m.targetId === 'player') {
+        targetPos = this.aircraft.position;
+        targetVel = this.aircraft.velocity;
+      } else if (m.targetId) {
+        const tgt = this.enemies.find((e) => e.id === m.targetId && e.koTimer <= 0);
+        if (tgt && !tgt.cloakActive) {
+          targetPos = tgt.position;
+          targetVel = tgt.velocity;
+        }
+      }
+
+      const wasSpoofed = m.spoofedByFlareId !== null;
+      stepMissileGuidance(m, targetPos, targetVel, this.flares, dt, this.rng);
+      if (!wasSpoofed && m.spoofedByFlareId !== null && !m.friendly && m.ownerId !== 'player') {
+        this.evasionScore += 110;
+        this.radioMessage = 'Missile spoofed by decoy flares!';
+        this.radioTimer = 2.0;
+      }
+      m.trailTimer += dt;
+      if (m.trailTimer > 0.032) {
+        m.trailTimer = 0;
+        this.spawnBurst(m.position, 1, m.friendly ? 0xe0f2fe : 0xfda4af, 10, 1.55);
+        this.spawnBurst(m.position, 1, m.friendly ? 0xf59e0b : 0xd946ef, 18, 0.85);
+      }
+
+      let detonate = m.life >= m.maxLife;
+      if (!detonate && m.friendly) {
+        for (const e of this.enemies) {
+          if (e.isFriendly || e.koTimer > 0) continue;
+          const d = Math.hypot(m.position.x - e.position.x, m.position.y - e.position.y, m.position.z - e.position.z);
+          if (d <= e.radius + m.proximityRadius) {
+            this.damageEnemy(e, m.prevPosition, m.position, m.damage, 1.25, m.ownerId === 'player', true, null);
+            this.spawnBurst(m.position, 18, 0xf5a524, 150, 2.8);
+            detonate = true;
+            break;
+          }
+        }
+        if (!detonate) {
+          for (const st of this.structures) {
+            if (st.friendly || st.destroyed) continue;
+            const d = Math.hypot(m.position.x - st.position.x, m.position.y - st.position.y, m.position.z - st.position.z);
+            if (d <= st.radius + m.proximityRadius) {
+              st.hp = Math.max(0, st.hp - m.damage * 1.15);
+              this.spawnBurst(m.position, 20, 0xd946ef, 160, 3.0);
+              if (st.hp <= 0) {
+                st.destroyed = true;
+                this.score += 1200;
+                const sm = this.structureMeshes.get(st.id);
+                if (sm) sm.visible = false;
+              }
+              detonate = true;
+              break;
+            }
+          }
+        }
+      } else if (!detonate && !m.friendly) {
+        const d = Math.hypot(
+          m.position.x - this.aircraft.position.x,
+          m.position.y - this.aircraft.position.y,
+          m.position.z - this.aircraft.position.z
+        );
+        if (d <= 18) {
+          this.damagePlayer(m.damage, m.position, true);
+          this.spawnBurst(m.position, 16, 0xf43f5e, 120, 2.4);
+          detonate = true;
+        }
+      }
+
+      if (detonate) {
+        if (!m.friendly && m.missed) {
+          this.evasionScore += 65;
+        }
+        m.active = false;
+        const mesh = this.missileMeshes.get(m.id);
+        if (mesh) {
+          this.missileGroup.remove(mesh);
+          this.missileMeshes.delete(m.id);
+        }
+      }
+    }
+  }
+
+  private damageEnemy(
+    e: EnemyEntity,
+    fromPos: Vec3,
+    hitPos: Vec3,
+    rawDamage: number,
+    shieldMult: number,
+    fromPlayer: boolean,
+    fromMissile: boolean,
+    hitComponentId: string | null
+  ): void {
+    // Apply rotated component hitbox damage first (boss generators / guardian turrets)
+    const comp = hitComponentId
+      ? e.components.find((c) => c.id === hitComponentId && !c.destroyed)
+      : testSweptComponentHit(fromPos, hitPos, 8, e);
+    if (comp) {
+      const worldComp = getComponentWorldPosition(e.position, e.quaternion, comp.offset);
+      comp.hp = Math.max(0, comp.hp - rawDamage * 0.9);
+      this.spawnBurst(worldComp, 7, 0xf59e0b, 95, 1.8);
+      if (comp.hp <= 0) {
+        comp.destroyed = true;
+        this.score += 450;
+        this.radioMessage =
+          comp.effect === 'shield_regen'
+            ? `${comp.label} destroyed - shield regen crippled!`
+            : comp.effect === 'fire_rate'
+              ? `${comp.label} destroyed - weapon cadence reduced!`
+              : `${comp.label} disabled!`;
+        this.radioTimer = 3.4;
+        this.spawnBurst(worldComp, 26, 0xf43f5e, 165, 3.4);
+        this.audio.playExplosion(true);
+        this.replay.recordEvent(this.elapsedMissionSec, 'hit', comp.label);
+        const rig = this.enemyRigs.get(e.id);
+        const cm = rig?.componentMeshes.get(comp.id);
+        if (cm) cm.visible = false;
+      }
+    }
+
+    const res = applyDirectionalDamage(
+      {
+        hp: e.hp,
+        shield: e.shield,
+        shieldFrontBonus: e.shieldFrontBonus,
+        position: e.position,
+        forward: getAircraftForward(e.quaternion),
+      },
+      fromPos,
+      rawDamage,
+      shieldMult
+    );
+    e.hp = Math.max(0, e.hp - res.hpDamage);
+    e.shield = Math.max(0, e.shield - res.shieldDamage);
+    e.hitFlash = 0.08;
+
+    this.spawnBurst(
+      hitPos,
+      res.shieldDamage > 0 ? 7 : 8,
+      res.shieldDamage > 0 ? 0xe879f9 : 0xf5a524,
+      res.shieldDamage > 0 ? 92 : 84,
+      res.shieldDamage > 0 ? 1.65 : 1.45
+    );
+    if (res.shieldDamage > 0 && res.absorbedByFrontArc) {
+      this.spawnBurst(hitPos, 3, 0x38e8ff, 65, 1.2);
+    }
+    if (fromPlayer) {
+      this.shotsHit++;
+      this.hitMarkerTimer = 0.14;
+      this.audio.playHit(res.shieldDamage > 0);
+      if (fromMissile) {
+        this.replay.recordEvent(this.elapsedMissionSec, 'hit', `MSL HIT ${e.callsign}`);
+      }
+    }
+
+    if (e.hp <= 0 && e.koTimer <= 0) {
+      const isBoss = e.archetype === 'boss_archon';
+      e.koTimer = isBoss ? 1.1 : 0.42;
+      this.kills++;
+      if (fromMissile && fromPlayer) this.missileKills++;
+      this.score += e.scoreValue;
+      this.killBanner = `${e.callsign} DOWN +${e.scoreValue}`;
+      this.killBannerTimer = 2.6;
+      this.hitstopTimer = isBoss ? 0.08 : 0.04;
+      this.shakeTrauma = Math.min(1, this.shakeTrauma + (isBoss ? 0.85 : 0.3));
+      // Layered explosion: hot white/amber core + dark smoke/debris ring
+      this.spawnBurst(e.position, isBoss ? 24 : 12, 0xfef3c7, isBoss ? 240 : 170, isBoss ? 5.8 : 3.2);
+      this.spawnBurst(e.position, isBoss ? 30 : 16, 0xf5a524, isBoss ? 210 : 160, isBoss ? 4.8 : 2.6);
+      this.spawnBurst(e.position, isBoss ? 18 : 9, 0x334155, isBoss ? 115 : 88, isBoss ? 4.4 : 2.4);
+      this.audio.playExplosion(isBoss || e.archetype === 'guardian');
+      this.triggerHaptic(isBoss ? [60, 40, 120] : 50);
+      this.replay.recordEvent(this.elapsedMissionSec, 'kill', `${e.callsign} KO`);
+    }
+  }
+
+  private damagePlayer(amount: number, fromPos: Vec3, triggerFeedback: boolean): void {
+    if (!this.vitals.alive || this.defeatDelayTimer >= 0) return;
+    const shieldScale = this.weapons.shieldBurstActiveTimer > 0 ? 0.45 : 1.0;
+    let remaining = amount * shieldScale;
+    if (this.vitals.shield > 0) {
+      const absorbed = Math.min(this.vitals.shield, remaining);
+      this.vitals.shield -= absorbed;
+      remaining -= absorbed;
+    }
+    if (remaining > 0) {
+      this.vitals.hull = Math.max(0, this.vitals.hull - remaining);
+      this.damageTaken += remaining;
+    }
+    this.vitals.shieldRegenDelay = 3.2;
+    if (triggerFeedback) {
+      this.vitals.damageFlashTimer = 0.28;
+      this.vitals.damageDirection = {
+        x: fromPos.x - this.aircraft.position.x,
+        y: fromPos.y - this.aircraft.position.y,
+        z: fromPos.z - this.aircraft.position.z,
+      };
+      this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.24);
+      this.triggerHaptic(40);
+      this.replay.recordEvent(this.elapsedMissionSec, 'damage', 'HIT TAKEN');
+    }
+    if (this.vitals.hull <= 0) {
+      this.vitals.alive = false;
+      this.defeatDelayTimer = 0.65;
+      this.audio.playExplosion(true);
+    }
+  }
+
+  private evaluateObjectives(): void {
+    const bossAlive = this.enemies.some((e) => e.archetype === 'boss_archon' && e.hp > 0);
+    const bossSpawned = this.bossSpawned;
+    const res = evaluateObjectiveGraph(
+      this.objectives,
+      this.passedRings.size,
+      this.kills,
+      this.structures,
+      bossSpawned,
+      bossAlive,
+      this.extracted
