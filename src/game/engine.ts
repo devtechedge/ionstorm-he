@@ -967,4 +967,489 @@ export class IonstormEngine {
       z: baseVel.z * 0.4 + (this.rng() - 0.5) * 65,
     };
     slot.life = 0;
-    slot.maxLife = WEAPON_SPECS.flare.maxLife;
+    slot.maxLife = WEAPON_SPECS.flare.maxLife;
+    slot.heatSignature = 1;
+
+    const mesh = new THREE.Mesh(
+      new THREE.SphereGeometry(2.4, 8, 8),
+      new THREE.MeshBasicMaterial({ color: 0xffd166 })
+    );
+    mesh.position.set(pos.x, pos.y, pos.z);
+    this.flareGroup.add(mesh);
+    this.flareMeshes.set(slot.id, mesh);
+  }
+
+  private spawnBurst(pos: Vec3, count: number, colorHex: number, speed: number, scale = 1.6): void {
+    for (let i = 0; i < count; i++) {
+      const p = this.particles[this.nextParticleIndex % MAX_PARTICLES];
+      this.nextParticleIndex = (this.nextParticleIndex + 1) % MAX_PARTICLES;
+      p.active = true;
+      p.pos.set(pos.x, pos.y, pos.z);
+      p.vel.set(
+        (this.rng() - 0.5) * speed,
+        (this.rng() - 0.5) * speed,
+        (this.rng() - 0.5) * speed
+      );
+      p.life = 0;
+      p.maxLife = 0.35 + this.rng() * 0.45;
+      p.scale = scale * (0.65 + this.rng() * 0.9);
+      p.color.setHex(colorHex);
+    }
+  }
+
+  private spawnLightningBolt(origin: Vec3): void {
+    const pts: THREE.Vector3[] = [];
+    let x = origin.x;
+    let z = origin.z;
+    for (let i = 0; i <= 7; i++) {
+      const y = 1150 - i * 165;
+      if (i > 0 && i < 7) {
+        x += (this.rng() - 0.5) * 90;
+        z += (this.rng() - 0.5) * 90;
+      }
+      pts.push(new THREE.Vector3(x, y, z));
+    }
+    const geo = new THREE.BufferGeometry().setFromPoints(pts);
+    const mat = new THREE.LineBasicMaterial({ color: 0xd9f9ff, transparent: true, opacity: 0.95 });
+    const line = new THREE.Line(geo, mat);
+    this.lightningGroup.add(line);
+    this.lightningBolts.push({ line, timer: 0.28 });
+    this.audio.playThunder();
+  }
+
+  private triggerHaptic(pattern: number | number[]): void {
+    if (!this.profile.settings.hapticsEnabled) return;
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      try {
+        navigator.vibrate(pattern);
+      } catch {
+        // Ignore blocked vibrate
+      }
+    }
+  }
+
+  private cycleTarget(): void {
+    const hostiles = this.enemies
+      .filter((e) => !e.isFriendly && e.koTimer <= 0 && !e.cloakActive)
+      .sort((a, b) => {
+        const da = Math.hypot(a.position.x - this.aircraft.position.x, a.position.z - this.aircraft.position.z);
+        const db = Math.hypot(b.position.x - this.aircraft.position.x, b.position.z - this.aircraft.position.z);
+        return da - db;
+      });
+    if (hostiles.length === 0) {
+      this.selectedTargetId = null;
+      return;
+    }
+    const idx = hostiles.findIndex((h) => h.id === this.selectedTargetId);
+    this.selectedTargetId = hostiles[(idx + 1) % hostiles.length].id;
+  }
+
+  private stepSimulation(dt: number): void {
+    this.simTime += dt;
+
+    if (this.mode === 'title') {
+      this.titleOrbitAngle += dt * 0.09;
+      // Sleek cruising flight heading north with a gentle banking roll for hero showcase
+      this.aircraft.position.x = Math.sin(this.simTime * 0.16) * 28;
+      this.aircraft.position.y = this.activeMission.startingAltitude + Math.sin(this.simTime * 0.32) * 8;
+      this.aircraft.position.z = 420;
+      const bankRad = 0.24 + Math.sin(this.simTime * 0.35) * 0.08;
+      const pitchRad = 0.04 + Math.sin(this.simTime * 0.25) * 0.02;
+      const qBank = quatFromAxisAngle({ x: 0, y: 0, z: 1 }, bankRad);
+      const qPitch = quatFromAxisAngle({ x: 1, y: 0, z: 0 }, pitchRad);
+      this.aircraft.quaternion = quatNormalize(quatMultiply(qPitch, qBank));
+      this.aircraft.afterburner = true;
+      this.enemies.forEach((e) => {
+        e.orbitAngle += dt * 0.16 * e.orbitDir;
+        e.position.x = Math.cos(e.orbitAngle) * 320;
+        e.position.z = -180 + Math.sin(e.orbitAngle) * 260;
+        e.position.y = 615 + Math.sin(this.simTime * 0.4 + e.orbitAngle) * 34;
+      });
+      return;
+    }
+
+    if (this.mode !== 'playing') return;
+
+    if (this.defeatDelayTimer >= 0) {
+      this.defeatDelayTimer -= dt;
+      if (this.defeatDelayTimer <= 0) {
+        this.finishMission(false, 'Aircraft hull integrity lost over the Veyra Expanse.');
+      }
+      return;
+    }
+
+    this.elapsedMissionSec += dt;
+    this.hitMarkerTimer = Math.max(0, this.hitMarkerTimer - dt);
+    if (this.killBannerTimer > 0) {
+      this.killBannerTimer -= dt;
+      if (this.killBannerTimer <= 0) this.killBanner = null;
+    }
+    if (this.radioTimer > 0) {
+      this.radioTimer -= dt;
+      if (this.radioTimer <= 0) this.radioMessage = null;
+    }
+    this.wrongDirWarnCooldown = Math.max(0, this.wrongDirWarnCooldown - dt);
+
+    const eff = computeEffectiveStats(this.profile);
+    const input = this.input.sample(this.profile.settings, dt);
+    if (input.cycleTarget) this.cycleTarget();
+    if (input.wingmanCommand) this.setWingmanCommand(input.wingmanCommand);
+
+    // Sample deterministic weather (wind shear, turbulence, cloud visibility, ion interference)
+    this.weather = sampleWeather(this.activeMission.id, this.aircraft.position, this.hazards, this.simTime);
+
+    // Update flight physics with pilot upgrade modifiers and weather sample
+    const flightParams = {
+      ...DEFAULT_FLIGHT_PARAMS,
+      maxSpeed: DEFAULT_FLIGHT_PARAMS.maxSpeed * eff.maxSpeedMult,
+      maxThrust: DEFAULT_FLIGHT_PARAMS.maxThrust * (0.9 + 0.1 * eff.maxSpeedMult),
+      pitchRate: DEFAULT_FLIGHT_PARAMS.pitchRate * eff.turnRateMult,
+      rollRate: DEFAULT_FLIGHT_PARAMS.rollRate * eff.turnRateMult,
+    };
+    this.aircraft = stepFlightPhysics(
+      this.aircraft,
+      input,
+      {
+        coordinatedTurn: this.profile.settings.coordinatedTurn,
+        autoLevel: this.profile.settings.autoLevel,
+        aimAssist: this.profile.settings.aimAssist,
+        rudderTrim: this.profile.settings.rudderTrim,
+        stallProtect: this.profile.settings.stallProtect,
+      },
+      flightParams,
+      dt,
+      this.weather
+    );
+
+    // Shield regeneration & shield burst
+    this.vitals.shieldRegenDelay = Math.max(0, this.vitals.shieldRegenDelay - dt);
+    this.vitals.damageFlashTimer = Math.max(0, this.vitals.damageFlashTimer - dt);
+    if (this.weapons.shieldBurstActiveTimer > 0) {
+      this.vitals.shield = Math.min(this.vitals.maxShield, this.vitals.shield + WEAPON_SPECS.shieldBurst.regenPerSec * dt);
+    } else if (this.vitals.shieldRegenDelay <= 0 && this.vitals.shield < this.vitals.maxShield) {
+      this.vitals.shield = Math.min(this.vitals.maxShield, this.vitals.shield + 6.5 * dt);
+    }
+
+    // Update weapons (with ion interference penalty)
+    updateWeaponCooldowns(this.weapons, dt, eff.cannonHeatCapMult, this.weather.ionInterference);
+    const fwd = getAircraftForward(this.aircraft.quaternion);
+    const right = getAircraftRight(this.aircraft.quaternion);
+
+    // Validate selected target
+    let selectedEnemy = this.enemies.find((e) => e.id === this.selectedTargetId && !e.isFriendly && e.koTimer <= 0) || null;
+    if (!selectedEnemy) {
+      this.cycleTarget();
+      selectedEnemy = this.enemies.find((e) => e.id === this.selectedTargetId && !e.isFriendly && e.koTimer <= 0) || null;
+    }
+
+    updateMissileLock(
+      this.weapons,
+      this.aircraft.position,
+      fwd,
+      selectedEnemy?.id ?? null,
+      selectedEnemy?.position ?? null,
+      Boolean(selectedEnemy?.cloakActive),
+      dt,
+      eff.lockSpeedMult,
+      this.weather.ionInterference
+    );
+
+    // Fire nose cannon
+    if (input.fireCannon && !this.weapons.cannonOverheated && this.weapons.cannonCooldown <= 0) {
+      this.weapons.cannonCooldown = WEAPON_SPECS.cannon.fireRateSec;
+      this.weapons.cannonHeat = Math.min(1, this.weapons.cannonHeat + WEAPON_SPECS.cannon.heatPerShot / eff.cannonHeatCapMult);
+      if (this.weapons.cannonHeat >= 1) this.weapons.cannonOverheated = true;
+
+      const side = (this.shotsFired % 2 === 0 ? -1 : 1) * 1.45;
+      const muzzlePos: Vec3 = {
+        x: this.aircraft.position.x + fwd.x * 8 + right.x * side,
+        y: this.aircraft.position.y + fwd.y * 8 - 0.8,
+        z: this.aircraft.position.z + fwd.z * 8 + right.z * side,
+      };
+      let shotDir = { ...fwd };
+      // Subtle optional aim magnetism inside narrow nose cone
+      if (this.profile.settings.aimAssist && selectedEnemy && !selectedEnemy.cloakActive) {
+        const lead = computeLeadPoint(muzzlePos, selectedEnemy.position, selectedEnemy.velocity, WEAPON_SPECS.cannon.muzzleSpeed, 1.8);
+        const toLead = vecNormalize({ x: lead.x - muzzlePos.x, y: lead.y - muzzlePos.y, z: lead.z - muzzlePos.z });
+        if (vecDot(fwd, toLead) > 0.986) {
+          shotDir = toLead;
+        }
+      }
+      const sp = WEAPON_SPECS.cannon.muzzleSpeed + this.aircraft.airspeed * 0.45;
+      const spread = WEAPON_SPECS.cannon.spreadRad;
+      const up = getAircraftUp(this.aircraft.quaternion);
+      const jx = (this.rng() - 0.5) * spread;
+      const jy = (this.rng() - 0.5) * spread;
+      const finalDir = vecNormalize({
+        x: shotDir.x + right.x * jx + up.x * jy,
+        y: shotDir.y + right.y * jx + up.y * jy,
+        z: shotDir.z + right.z * jx + up.z * jy,
+      });
+      this.spawnProjectile(
+        'player',
+        true,
+        'cannon',
+        muzzlePos,
+        { x: finalDir.x * sp, y: finalDir.y * sp, z: finalDir.z * sp },
+        WEAPON_SPECS.cannon.damage,
+        WEAPON_SPECS.cannon.shieldMultiplier,
+        WEAPON_SPECS.cannon.maxLife,
+        WEAPON_SPECS.cannon.radius
+      );
+      this.spawnBurst(muzzlePos, 2, 0xfef08a, 42, 0.95);
+      this.shotsFired++;
+      this.audio.playCannon();
+    }
+
+    // Fire charged Ion Pulse
+    if (input.fireIon && this.weapons.ionCharge >= 0.99 && this.weapons.ionCooldown <= 0) {
+      this.weapons.ionCharge = 0;
+      this.weapons.ionCooldown = WEAPON_SPECS.ion.cooldownSec;
+      const muzzlePos: Vec3 = {
+        x: this.aircraft.position.x + fwd.x * 9,
+        y: this.aircraft.position.y + fwd.y * 9 - 0.6,
+        z: this.aircraft.position.z + fwd.z * 9,
+      };
+      const sp = WEAPON_SPECS.ion.speed + this.aircraft.airspeed * 0.4;
+      this.spawnProjectile(
+        'player',
+        true,
+        'ion',
+        muzzlePos,
+        { x: fwd.x * sp, y: fwd.y * sp, z: fwd.z * sp },
+        Math.round(WEAPON_SPECS.ion.damage * eff.ionDamageMult),
+        WEAPON_SPECS.ion.shieldMultiplier,
+        WEAPON_SPECS.ion.maxLife,
+        WEAPON_SPECS.ion.radius
+      );
+      this.spawnBurst(muzzlePos, 14, 0x22d3ee, 130, 1.9);
+      this.spawnBurst(muzzlePos, 8, 0xe0f2fe, 75, 1.3);
+      this.shotsFired++;
+      this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.22);
+      this.audio.playIon();
+      this.triggerHaptic(35);
+    }
+
+    // Launch guided missile (locks onto selected target or fires unguided bore-sight if partial/none)
+    if (input.fireMissile && this.weapons.missileCount > 0 && this.weapons.missileCooldown <= 0) {
+      this.weapons.missileCount--;
+      this.weapons.missileCooldown = WEAPON_SPECS.missile.cooldownSec;
+      const side = (this.weapons.missileCount % 2 === 0 ? -1 : 1) * 3.8;
+      const launchPos: Vec3 = {
+        x: this.aircraft.position.x + right.x * side + fwd.x * 4,
+        y: this.aircraft.position.y - 1.2 + right.y * side,
+        z: this.aircraft.position.z + right.z * side + fwd.z * 4,
+      };
+      const lockedId = this.weapons.lockStatus === 'locked' ? this.weapons.lockTargetId : null;
+      this.spawnMissile('player', true, launchPos, this.aircraft.quaternion, Math.max(170, this.aircraft.airspeed + 45), lockedId);
+      this.spawnBurst(launchPos, 7, 0xfef3c7, 62, 1.45);
+      this.spawnBurst(launchPos, 5, 0x94a3b8, 35, 1.6);
+      this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.18);
+      this.audio.playMissileLaunch();
+      this.triggerHaptic(45);
+    }
+
+    // Deploy flares / decoy countermeasures
+    if (input.deployFlare && this.weapons.flareCount > 0 && this.weapons.flareCooldown <= 0) {
+      this.weapons.flareCount--;
+      this.weapons.flareCooldown = WEAPON_SPECS.flare.cooldownSec;
+      for (let i = 0; i < 2; i++) {
+        const offset = (i === 0 ? -1 : 1) * 4;
+        const fPos = {
+          x: this.aircraft.position.x + right.x * offset,
+          y: this.aircraft.position.y - 1.5,
+          z: this.aircraft.position.z + right.z * offset,
+        };
+        this.spawnFlare(true, fPos, this.aircraft.velocity);
+        this.spawnBurst(fPos, 6, 0xffd166, 55, 1.3);
+      }
+      this.audio.playFlare();
+      this.triggerHaptic(25);
+    }
+
+    // Shield Burst ability
+    if (input.shieldBurst && this.weapons.shieldBurstCooldown <= 0) {
+      this.weapons.shieldBurstCooldown = WEAPON_SPECS.shieldBurst.cooldownSec;
+      this.weapons.shieldBurstActiveTimer = WEAPON_SPECS.shieldBurst.durationSec;
+      this.vitals.shield = Math.min(this.vitals.maxShield, this.vitals.shield + WEAPON_SPECS.shieldBurst.instantRestore);
+      this.spawnBurst(this.aircraft.position, 12, 0x22d3ee, 85, 1.4);
+      this.radioMessage = 'Shield overcharge active.';
+      this.radioTimer = 2.4;
+      this.audio.playIon();
+    }
+
+    // Engine afterburner trail & high-G wingtip contrails
+    if (this.aircraft.afterburner && this.rng() < 0.45) {
+      this.spawnBurst(
+        {
+          x: this.aircraft.position.x - fwd.x * 7,
+          y: this.aircraft.position.y - fwd.y * 7,
+          z: this.aircraft.position.z - fwd.z * 7,
+        },
+        1,
+        0x38bdf8,
+        14,
+        1.1
+      );
+    }
+    if ((Math.abs(this.aircraft.gLoad) > 3.2 || this.aircraft.afterburner) && this.rng() < 0.32) {
+      for (const side of [-1, 1]) {
+        this.spawnBurst(
+          {
+            x: this.aircraft.position.x + right.x * side * 6.8 - fwd.x * 2.4,
+            y: this.aircraft.position.y + right.y * side * 6.8 - fwd.y * 2.4,
+            z: this.aircraft.position.z + right.z * side * 6.8 - fwd.z * 2.4,
+          },
+          1,
+          0xdbeafe,
+          3.5,
+          0.65
+        );
+      }
+    }
+
+    // Update hazards (lightning telegraphs, strikes & ion storms)
+    this.inStormHazard = false;
+    for (const hz of this.hazards) {
+      hz.pulseTimer -= dt;
+      hz.activeFlash = Math.max(0, hz.activeFlash - dt);
+      if (hz.kind === 'lightning_cell') {
+        if (hz.telegraphTimer > 0) {
+          hz.telegraphTimer -= dt;
+          if (hz.telegraphTimer <= 0) {
+            hz.activeFlash = 0.35;
+            hz.pulseTimer = 4.5 + this.rng() * 5.0;
+            this.spawnLightningBolt(hz.position);
+          }
+        } else if (hz.pulseTimer <= 0) {
+          hz.telegraphTimer = 1.15;
+        }
+      }
+      const distHz = Math.hypot(this.aircraft.position.x - hz.position.x, this.aircraft.position.z - hz.position.z);
+      if (distHz < hz.radius && Math.abs(this.aircraft.position.y - hz.position.y) < hz.height * 0.6) {
+        this.inStormHazard = true;
+        if (hz.kind === 'ion_cloud') {
+          this.damagePlayer(hz.damagePerSec * dt, hz.position, false);
+        } else if (hz.activeFlash > 0.22) {
+          this.damagePlayer(hz.damagePerSec * 1.4, hz.position, true);
+        }
+      }
+    }
+
+    // Update structures & oriented ring/extraction plane-crossing checks
+    this.updateStructures(dt);
+
+    // Update AI & enemy attack token pool
+    const maxTokens = this.profile.settings.difficulty === 'apex' ? 4 : this.profile.settings.difficulty === 'ace' ? 3 : 2;
+    assignAttackTokens(this.enemies, maxTokens);
+
+    const alivePlatform = this.structures.find((s) => s.kind === 'platform' && !s.destroyed);
+    const liveHarvester = this.structures.find((s) => s.kind === 'harvester' && !s.destroyed);
+    for (let i = this.enemies.length - 1; i >= 0; i--) {
+      const e = this.enemies[i];
+      let targetPos = this.aircraft.position;
+      let targetVel = this.aircraft.velocity;
+      let targetHpRatio = clamp(this.vitals.hull / Math.max(1, this.vitals.maxHull), 0, 1);
+      if (e.isFriendly) {
+        if (this.wingmanCommand === 'regroup') {
+          const rightP = getAircraftRight(this.aircraft.quaternion);
+          const fwdP = getAircraftForward(this.aircraft.quaternion);
+          targetPos = {
+            x: this.aircraft.position.x + rightP.x * 48 - fwdP.x * 28,
+            y: this.aircraft.position.y + 8,
+            z: this.aircraft.position.z + rightP.z * 48 - fwdP.z * 28,
+          };
+          targetVel = this.aircraft.velocity;
+        } else if (this.wingmanCommand === 'attack_target' && selectedEnemy) {
+          targetPos = selectedEnemy.position;
+          targetVel = selectedEnemy.velocity;
+          targetHpRatio = clamp(selectedEnemy.hp / Math.max(1, selectedEnemy.maxHp), 0, 1);
+        } else if (this.wingmanCommand === 'cover_me') {
+          const threat = this.enemies
+            .filter((o) => !o.isFriendly && o.koTimer <= 0)
+            .sort((a, b) => {
+              const da = Math.hypot(a.position.x - this.aircraft.position.x, a.position.z - this.aircraft.position.z);
+              const db = Math.hypot(b.position.x - this.aircraft.position.x, b.position.z - this.aircraft.position.z);
+              return da - db;
+            })[0];
+          if (threat) {
+            targetPos = threat.position;
+            targetVel = threat.velocity;
+            targetHpRatio = clamp(threat.hp / Math.max(1, threat.maxHp), 0, 1);
+          }
+        } else if (this.wingmanCommand === 'defend_objective' && (alivePlatform || liveHarvester)) {
+          const anchor = alivePlatform || liveHarvester!;
+          const threat = this.enemies
+            .filter((o) => !o.isFriendly && o.koTimer <= 0)
+            .sort((a, b) => {
+              const da = Math.hypot(a.position.x - anchor.position.x, a.position.z - anchor.position.z);
+              const db = Math.hypot(b.position.x - anchor.position.x, b.position.z - anchor.position.z);
+              return da - db;
+            })[0];
+          targetPos = threat ? threat.position : anchor.position;
+          targetVel = threat ? threat.velocity : { x: 0, y: 0, z: 0 };
+          targetHpRatio = threat
+            ? clamp(threat.hp / Math.max(1, threat.maxHp), 0, 1)
+            : clamp(anchor.hp / Math.max(1, anchor.maxHp), 0, 1);
+        } else {
+          const nearestHostile = this.enemies
+            .filter((o) => !o.isFriendly && o.koTimer <= 0)
+            .sort((a, b) => {
+              const da = Math.hypot(a.position.x - e.position.x, a.position.z - e.position.z);
+              const db = Math.hypot(b.position.x - e.position.x, b.position.z - e.position.z);
+              return da - db;
+            })[0];
+          if (nearestHostile) {
+            targetPos = nearestHostile.position;
+            targetVel = nearestHostile.velocity;
+            targetHpRatio = clamp(nearestHostile.hp / Math.max(1, nearestHostile.maxHp), 0, 1);
+          }
+        }
+      } else if (alivePlatform && e.id.charCodeAt(e.id.length - 1) % 3 === 0) {
+        targetPos = alivePlatform.position;
+        targetVel = { x: 0, y: 0, z: 0 };
+        targetHpRatio = clamp(alivePlatform.hp / Math.max(1, alivePlatform.maxHp), 0, 1);
+      }
+
+      // Check incoming missile aimed at this craft for flare/evasion AI
+      const incomingForEnemy = this.missiles.find((m) => m.active && m.targetId === e.id && m.friendly !== Boolean(e.isFriendly));
+
+      const decision = stepEnemyAI(e, targetPos, targetVel, this.enemies, dt, this.simTime, {
+        incomingMissilePos: incomingForEnemy?.position ?? null,
+        wingmanCommand: e.isFriendly ? this.wingmanCommand : null,
+        ionInterference: this.weather.ionInterference,
+        targetHpRatio,
+        airDensityMult: this.weather.airDensityMult,
+      });
+      if (decision.bossPhaseChanged) {
+        this.radioMessage = `Archon-IX entering Phase ${e.bossPhase}! Watch storm discharges.`;
+        this.radioTimer = 4.2;
+        this.spawnBurst(e.position, 24, 0xf43f5e, 180, 4.2);
+        this.spawnLightningBolt(e.position);
+        this.hitstopTimer = 0.06;
+        this.shakeTrauma = 0.65;
+        this.audio.playExplosion(true);
+        this.replay.recordEvent(this.elapsedMissionSec, 'boss_phase', `PHASE ${e.bossPhase}`);
+      }
+      if (decision.deployFlare) {
+        this.spawnFlare(Boolean(e.isFriendly), e.position, e.velocity);
+      }
+
+      if (decision.fireProjectile) {
+        const spec = ENEMY_SPECS[e.archetype];
+        const aimPos = {
+          x: targetPos.x + targetVel.x * 0.25,
+          y: targetPos.y + targetVel.y * 0.25,
+          z: targetPos.z + targetVel.z * 0.25,
+        };
+        const dir = vecNormalize({
+          x: aimPos.x - e.position.x,
+          y: aimPos.y - e.position.y,
+          z: aimPos.z - e.position.z,
+        });
+        const sp = spec.projectileSpeed;
+        const shots = e.archetype === 'boss_archon' ? (e.bossPhase === 3 ? 3 : 2) : 1;
+        for (let s = 0; s < shots; s++) {
+          const spread = (s - (shots - 1) * 0.5) * 0.08;
+          this.spawnProjectile(
+            e.id,
