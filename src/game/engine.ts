@@ -1936,4 +1936,489 @@ export class IonstormEngine {
       this.structures,
       bossSpawned,
       bossAlive,
-      this.extracted
+      this.extracted
+    );
+    if (res.anyPrimaryFailed && res.failReason) {
+      this.finishMission(false, res.failReason);
+      return;
+    }
+    if (res.allPrimaryComplete && !this.objectives.some((o) => o.kind === 'extract')) {
+      this.finishMission(true, 'All primary objectives complete. Sector secured.');
+    }
+  }
+
+  private finishMission(victory: boolean, reason: string): void {
+    if (this.mode === 'gameover') return;
+    this.mode = 'gameover';
+    this.input.clearAll();
+    this.audio.updateContinuous(false, 0, false, 'none', false, 0);
+    if (victory) this.audio.playVictory();
+    else this.audio.playDefeat();
+
+    const optionalCompleted = this.objectives.filter((o) => o.optional && o.completed).length;
+    const bonus = computeMissionScoreBonus({
+      shotsFired: this.shotsFired,
+      shotsHit: this.shotsHit,
+      missileKills: this.missileKills,
+      evasionScore: this.evasionScore,
+      damageTaken: this.damageTaken,
+      clearTimeSec: this.elapsedMissionSec,
+      parTimeSec: this.activeMission.medalThresholds.parTimeSec,
+      optionalCompleted,
+      victory,
+    });
+    const finalScore = Math.round(this.score + bonus);
+
+    const medal = computeMedal(victory, finalScore, this.activeMission.medalThresholds);
+    const creditsEarned = victory
+      ? Math.round(finalScore * 0.25 + (medal === 'gold' ? 280 : medal === 'silver' ? 160 : 80))
+      : Math.round(finalScore * 0.08);
+
+    const summary: DebriefSummary = {
+      missionId: this.activeMission.id,
+      missionCode: this.activeMission.code,
+      missionTitle: this.activeMission.title,
+      victory,
+      score: finalScore,
+      bestScore: Math.round(Math.max(finalScore, this.profile.missionRecords[this.activeMission.id].bestScore)),
+      medal,
+      clearTimeSec: Math.round(this.elapsedMissionSec),
+      kills: this.kills,
+      missileKills: this.missileKills,
+      evasionScore: Math.round(this.evasionScore),
+      shotsFired: this.shotsFired,
+      shotsHit: this.shotsHit,
+      accuracyPct: this.shotsFired > 0 ? Math.min(100, Math.round((this.shotsHit / this.shotsFired) * 100)) : 0,
+      damageTaken: Math.round(this.damageTaken),
+      objectivesCompleted: this.objectives.filter((o) => o.completed).length,
+      objectivesTotal: this.objectives.length,
+      optionalCompleted,
+      newUnlock: victory && this.activeMission.unlockReward ? this.activeMission.unlockReward : null,
+      reason,
+      replayReady: this.replay.hasData(),
+    };
+
+    this.callbacks.onGameOver(summary, creditsEarned);
+  }
+
+  private updateVisuals(dt: number, alpha: number): void {
+    // Animate mission landmarks & lightning telegraph beams
+    if (this.envBuilt) {
+      this.envBuilt.cloudSeaMat.uniforms.uTime.value = this.simTime;
+      for (let i = 0; i < this.envBuilt.animatedParts.length; i++) {
+        this.envBuilt.animatedParts[i].rotation.z += dt * (i % 2 === 0 ? 0.25 : -0.18);
+      }
+      if (this.scene.fog instanceof THREE.FogExp2 && this.mode === 'playing') {
+        const targetDensity = this.envBuilt.baseFogDensity / Math.max(0.45, this.weather.visibilityMult);
+        this.scene.fog.density += (targetDensity - this.scene.fog.density) * Math.min(1, dt * 2.5);
+      }
+    }
+    for (const hz of this.hazards) {
+      const beam = this.telegraphBeams.get(hz.id);
+      if (!beam) continue;
+      const mat = beam.material as THREE.MeshBasicMaterial;
+      if (hz.telegraphTimer > 0) {
+        const pulse = 0.55 + Math.sin(this.simTime * 34) * 0.35;
+        mat.opacity = 0.22 + (1 - hz.telegraphTimer / 1.15) * 0.35 * pulse;
+        beam.visible = true;
+      } else {
+        mat.opacity = 0;
+        beam.visible = false;
+      }
+    }
+
+    // If watching recorded replay, reconstruct full combat scene solely from interpolated ReplayFrame
+    if (this.mode === 'replay' && this.replayFrameCache) {
+      const rf = this.replayFrameCache;
+      this.enemyGroup.visible = false;
+      this.missileGroup.visible = false;
+      this.flareGroup.visible = false;
+      this.replayEnemyGroup.visible = true;
+      this.replayMissileGroup.visible = true;
+
+      this.playerRig.root.position.set(rf.playerPos.x, rf.playerPos.y, rf.playerPos.z);
+      this.playerRig.root.quaternion.set(rf.playerQuat.x, rf.playerQuat.y, rf.playerQuat.z, rf.playerQuat.w);
+      this.playerRig.leftAileron.rotation.x = rf.rollInput * 0.35 + rf.pitchInput * 0.28;
+      this.playerRig.rightAileron.rotation.x = -rf.rollInput * 0.35 + rf.pitchInput * 0.28;
+      this.playerRig.leftRudder.rotation.y = rf.yawInput * 0.3;
+      this.playerRig.rightRudder.rotation.y = rf.yawInput * 0.3;
+      const abScale = rf.afterburner ? 1.85 + Math.sin(this.simTime * 42) * 0.18 : 0.45 + rf.throttle * 0.65;
+      this.playerRig.afterburners.forEach((f) => {
+        f.scale.set(1, 1, abScale);
+        (f.material as THREE.MeshBasicMaterial).color.setHex(rf.afterburner ? 0xf59e0b : 0x22d3ee);
+      });
+
+      // Reconstruct enemies (including previously killed craft & destroyed boss components)
+      const activeEnemyIds = new Set<string>();
+      for (const snap of rf.enemies) {
+        activeEnemyIds.add(snap.id);
+        let rig = this.replayEnemyRigs.get(snap.id);
+        if (!rig) {
+          const compIds = this.enemyComponentIds.get(snap.id) ?? [];
+          rig = buildEnemyMesh(snap.archetype, this.textures, snap.isFriendly, compIds);
+          this.replayEnemyGroup.add(rig.root);
+          this.replayEnemyRigs.set(snap.id, rig);
+        }
+        rig.root.visible = true;
+        rig.root.position.set(snap.pos.x, snap.pos.y, snap.pos.z);
+        rig.root.quaternion.set(snap.quat.x, snap.quat.y, snap.quat.z, snap.quat.w);
+        if (rig.spinner) rig.spinner.rotation.y += dt * (snap.archetype === 'boss_archon' ? 1.1 : 2.2);
+        if (rig.shieldShell) {
+          rig.shieldShell.visible = snap.shieldRatio > 0;
+          if (snap.shieldRatio > 0) {
+            (rig.shieldShell.material as THREE.MeshBasicMaterial).opacity = 0.09 + 0.14 * snap.shieldRatio;
+          }
+        }
+        if (rig.componentMeshes.size > 0) {
+          const destroyedSet = new Set(snap.destroyedComponentIds);
+          rig.componentMeshes.forEach((cm, cid) => {
+            cm.visible = !destroyedSet.has(cid);
+          });
+        }
+        if (snap.archetype === 'phantom') {
+          const targetOpacity = snap.cloakActive ? 0.14 : 1.0;
+          rig.cloakMaterials.forEach((m) => {
+            m.opacity = targetOpacity;
+          });
+        }
+      }
+      this.replayEnemyRigs.forEach((rig, id) => {
+        if (!activeEnemyIds.has(id)) rig.root.visible = false;
+      });
+
+      // Reconstruct missiles using shared GPU geometries/materials
+      const activeMissileIds = new Set<number>();
+      for (const ms of rf.missiles) {
+        activeMissileIds.add(ms.id);
+        let mesh = this.replayMissileMeshes.get(ms.id);
+        if (!mesh) {
+          mesh = new THREE.Mesh(
+            this.missileGeo,
+            ms.friendly ? this.missileFriendlyMat : this.missileEnemyMat
+          );
+          this.replayMissileGroup.add(mesh);
+          this.replayMissileMeshes.set(ms.id, mesh);
+        }
+        mesh.visible = true;
+        mesh.position.set(ms.pos.x, ms.pos.y, ms.pos.z);
+        mesh.quaternion.set(ms.quat.x, ms.quat.y, ms.quat.z, ms.quat.w);
+      }
+      this.replayMissileMeshes.forEach((mesh, id) => {
+        if (!activeMissileIds.has(id)) mesh.visible = false;
+      });
+
+      // Reconstruct projectile tracers
+      let rpCount = 0;
+      for (let i = 0; i < rf.projectiles.length && rpCount < MAX_PROJECTILES; i++) {
+        const p = rf.projectiles[i];
+        this._vec3.set(p.pos.x, p.pos.y, p.pos.z);
+        this._vec3b.set(p.vel.x, p.vel.y, p.vel.z);
+        if (this._vec3b.lengthSq() < 1e-4) this._vec3b.set(0, 0, -1);
+        else this._vec3b.normalize();
+        this._mat4.lookAt(this._vec3, this._vec3c.copy(this._vec3).add(this._vec3b), THREE.Object3D.DEFAULT_UP);
+        const sx = p.kind === 'ion' ? 2.4 : p.kind === 'boss_orb' ? 2.8 : 0.85;
+        const sz = p.kind === 'ion' ? 2.6 : p.kind === 'enemy_lance' ? 2.8 : 1.25;
+        this._scale.set(sx, sx, sz);
+        this._mat4.scale(this._scale);
+        this._mat4.setPosition(this._vec3);
+        this.projInstanced.setMatrixAt(rpCount, this._mat4);
+        this._color.setHex(
+          p.kind === 'ion' ? 0x22d3ee : p.kind === 'cannon' ? 0xfde047 : p.kind === 'enemy_lance' ? 0xf43f5e : 0xe879f9
+        );
+        this.projInstanced.setColorAt(rpCount, this._color);
+        rpCount++;
+      }
+      this.projInstanced.count = rpCount;
+      this.projInstanced.instanceMatrix.needsUpdate = true;
+      if (this.projInstanced.instanceColor) this.projInstanced.instanceColor.needsUpdate = true;
+
+      // Reconstruct structures visibility (rings cleared / platforms destroyed)
+      for (const stSnap of rf.structures) {
+        const mesh = this.structureMeshes.get(stSnap.id);
+        if (mesh) mesh.visible = !stSnap.destroyed;
+      }
+
+      this.updateCamera(dt, alpha);
+      return;
+    }
+
+    // Previous-to-current simulation interpolation for smooth high-Hz rendering
+    const pInterpX = this.aircraft.prevPosition.x + (this.aircraft.position.x - this.aircraft.prevPosition.x) * alpha;
+    const pInterpY = this.aircraft.prevPosition.y + (this.aircraft.position.y - this.aircraft.prevPosition.y) * alpha;
+    const pInterpZ = this.aircraft.prevPosition.z + (this.aircraft.position.z - this.aircraft.prevPosition.z) * alpha;
+    const pInterpQ = quatSlerp(this.aircraft.prevQuaternion, this.aircraft.quaternion, alpha);
+
+    // Player jet visual sync
+    this.playerRig.root.position.set(pInterpX, pInterpY, pInterpZ);
+    this.playerRig.root.quaternion.set(pInterpQ.x, pInterpQ.y, pInterpQ.z, pInterpQ.w);
+
+    // Control surfaces & afterburner flames
+    this.playerRig.leftAileron.rotation.x = this.aircraft.controlSurfaceRoll * 0.35 + this.aircraft.controlSurfacePitch * 0.28;
+    this.playerRig.rightAileron.rotation.x = -this.aircraft.controlSurfaceRoll * 0.35 + this.aircraft.controlSurfacePitch * 0.28;
+    this.playerRig.leftRudder.rotation.y = this.aircraft.controlSurfaceYaw * 0.3;
+    this.playerRig.rightRudder.rotation.y = this.aircraft.controlSurfaceYaw * 0.3;
+    const abScale = this.aircraft.afterburner ? 1.85 + Math.sin(this.simTime * 42) * 0.18 : 0.45 + this.aircraft.throttle * 0.65;
+    this.playerRig.afterburners.forEach((f) => {
+      f.scale.set(1, 1, abScale);
+      (f.material as THREE.MeshBasicMaterial).color.setHex(this.aircraft.afterburner ? 0xf59e0b : 0x22d3ee);
+    });
+
+    // Enemies visual sync (with state interpolation)
+    for (const e of this.enemies) {
+      const rig = this.enemyRigs.get(e.id);
+      if (!rig) continue;
+      rig.root.visible = true;
+      const ex = e.prevPosition.x + (e.position.x - e.prevPosition.x) * alpha;
+      const ey = e.prevPosition.y + (e.position.y - e.prevPosition.y) * alpha;
+      const ez = e.prevPosition.z + (e.position.z - e.prevPosition.z) * alpha;
+      const eq = quatSlerp(e.prevQuaternion, e.quaternion, alpha);
+      rig.root.position.set(ex, ey, ez);
+      rig.root.quaternion.set(eq.x, eq.y, eq.z, eq.w);
+      if (rig.spinner) rig.spinner.rotation.y += dt * (e.archetype === 'boss_archon' ? 1.1 : 2.2);
+      if (rig.shieldShell) {
+        rig.shieldShell.visible = e.shield > 0;
+        if (e.shield > 0) {
+          (rig.shieldShell.material as THREE.MeshBasicMaterial).opacity =
+            0.09 + 0.14 * (e.shield / Math.max(1, e.maxShield)) + (e.hitFlash > 0 ? 0.25 : 0);
+        }
+      }
+      if (rig.telegraphLight) {
+        (rig.telegraphLight.material as THREE.MeshBasicMaterial).opacity = e.telegraphActive ? 0.85 : 0;
+        const sc = e.telegraphActive ? 1 + Math.sin(this.simTime * 30) * 0.25 : 0.5;
+        rig.telegraphLight.scale.setScalar(sc);
+      }
+      rig.hitMaterials.forEach((m) => {
+        if (e.hitFlash > 0) {
+          m.emissive.setHex(0xffffff);
+          m.emissiveIntensity = 0.9;
+        } else {
+          m.emissive.setHex(0x000000);
+          m.emissiveIntensity = 0;
+        }
+      });
+      if (e.archetype === 'phantom') {
+        const targetOpacity = e.cloakActive ? 0.14 : 1.0;
+        rig.cloakMaterials.forEach((m) => {
+          m.opacity += (targetOpacity - m.opacity) * Math.min(1, dt * 6);
+        });
+      }
+    }
+
+    // Projectiles instanced matrix updates
+    let pCount = 0;
+    for (let i = 0; i < this.projectiles.length; i++) {
+      const p = this.projectiles[i];
+      if (!p.active) continue;
+      this._vec3.set(p.position.x, p.position.y, p.position.z);
+      this._vec3b.set(p.velocity.x, p.velocity.y, p.velocity.z).normalize();
+      this._mat4.lookAt(this._vec3, this._vec3c.copy(this._vec3).add(this._vec3b), THREE.Object3D.DEFAULT_UP);
+      const sx = p.kind === 'ion' ? 2.4 : p.kind === 'boss_orb' ? 2.8 : 0.85;
+      const sz = p.kind === 'ion' ? 2.6 : p.kind === 'enemy_lance' ? 2.8 : 1.25;
+      this._scale.set(sx, sx, sz);
+      this._mat4.scale(this._scale);
+      this._mat4.setPosition(this._vec3);
+      this.projInstanced.setMatrixAt(pCount, this._mat4);
+      this._color.setHex(
+        p.kind === 'ion' ? 0x22d3ee : p.kind === 'cannon' ? 0xfde047 : p.kind === 'enemy_lance' ? 0xf43f5e : 0xe879f9
+      );
+      this.projInstanced.setColorAt(pCount, this._color);
+      pCount++;
+    }
+    this.projInstanced.count = pCount;
+    this.projInstanced.instanceMatrix.needsUpdate = true;
+    if (this.projInstanced.instanceColor) this.projInstanced.instanceColor.needsUpdate = true;
+
+    // Missile & flare meshes
+    for (const m of this.missiles) {
+      if (!m.active) continue;
+      const mesh = this.missileMeshes.get(m.id);
+      if (mesh) {
+        mesh.position.set(m.position.x, m.position.y, m.position.z);
+        mesh.quaternion.set(m.quaternion.x, m.quaternion.y, m.quaternion.z, m.quaternion.w);
+      }
+    }
+    for (const f of this.flares) {
+      if (!f.active) continue;
+      const mesh = this.flareMeshes.get(f.id);
+      if (mesh) {
+        mesh.position.set(f.position.x, f.position.y, f.position.z);
+        mesh.scale.setScalar(1 + Math.sin(this.simTime * 28 + f.id) * 0.25);
+      }
+      if (this.rng() < 0.45) {
+        this.spawnBurst(f.position, 1, 0xfef3c7, 22, 0.95);
+      }
+    }
+
+    // Particles instanced update
+    let ptCount = 0;
+    for (let i = 0; i < this.particles.length; i++) {
+      const pt = this.particles[i];
+      if (!pt.active) continue;
+      pt.life += dt;
+      if (pt.life >= pt.maxLife) {
+        pt.active = false;
+        continue;
+      }
+      pt.pos.addScaledVector(pt.vel, dt);
+      const t = 1 - pt.life / pt.maxLife;
+      this._quat.identity();
+      this._scale.setScalar(pt.scale * t);
+      this._mat4.compose(pt.pos, this._quat, this._scale);
+      this.particleInstanced.setMatrixAt(ptCount, this._mat4);
+      this.particleInstanced.setColorAt(ptCount, pt.color);
+      ptCount++;
+    }
+    this.particleInstanced.count = ptCount;
+    this.particleInstanced.instanceMatrix.needsUpdate = true;
+    if (this.particleInstanced.instanceColor) this.particleInstanced.instanceColor.needsUpdate = true;
+
+    // Lightning bolts fade
+    for (let i = this.lightningBolts.length - 1; i >= 0; i--) {
+      const b = this.lightningBolts[i];
+      b.timer -= dt;
+      (b.line.material as THREE.LineBasicMaterial).opacity = clamp(b.timer / 0.28, 0, 1);
+      if (b.timer <= 0) {
+        this.lightningGroup.remove(b.line);
+        b.line.geometry.dispose();
+        this.lightningBolts.splice(i, 1);
+      }
+    }
+
+    // Camera choreography
+    this.updateCamera(dt, alpha);
+
+    // Live cockpit MFD updates (~7 Hz) when sitting in cockpit
+    if (
+      this.mode === 'playing' &&
+      this.profile.settings.cameraMode === 'cockpit' &&
+      this.simTime - this.lastMfdUpdate >= 0.14
+    ) {
+      this.lastMfdUpdate = this.simTime;
+      updateLiveMfds(this.textures, this.lastHudSnapshot);
+    }
+  }
+
+  private updateCamera(dt: number, alpha = 1): void {
+    this.shakeTrauma = Math.max(0, this.shakeTrauma - dt * 1.45);
+    const shakeAmt = this.profile.settings.reducedMotion ? 0 : this.shakeTrauma * this.shakeTrauma;
+
+    if (this.mode === 'replay' && this.replayFrameCache) {
+      const rf = this.replayFrameCache;
+      const rPos = this._vec3.set(rf.playerPos.x, rf.playerPos.y, rf.playerPos.z);
+      const rQuat = this._quat.set(rf.playerQuat.x, rf.playerQuat.y, rf.playerQuat.z, rf.playerQuat.w);
+      const fwdR = getAircraftForward(rf.playerQuat);
+      const upR = getAircraftUp(rf.playerQuat);
+      const isCockpitR = this.replay.camera === 'cockpit';
+      this.cockpitRig.root.visible = isCockpitR;
+      this.playerRig.root.visible = !isCockpitR;
+
+      if (isCockpitR) {
+        this.camera.position.set(rPos.x + upR.x * 1.2 + fwdR.x * 1.8, rPos.y + upR.y * 1.2 + fwdR.y * 1.8, rPos.z + upR.z * 1.2 + fwdR.z * 1.8);
+        this.camera.quaternion.copy(rQuat);
+      } else if (this.replay.camera === 'chase') {
+        const target = this._vec3b.set(rPos.x - fwdR.x * 24 + upR.x * 7, rPos.y - fwdR.y * 24 + upR.y * 7, rPos.z - fwdR.z * 24 + upR.z * 7);
+        this.camPosCurrent.lerp(target, 1 - Math.exp(-8 * dt));
+        this.camQuatCurrent.slerp(rQuat, 1 - Math.exp(-8 * dt));
+        this.camera.position.copy(this.camPosCurrent);
+        this.camera.quaternion.copy(this.camQuatCurrent);
+      } else {
+        this.replayAngle += dt * 0.42;
+        const target = this._vec3b.set(rPos.x + Math.sin(this.replayAngle) * 34, rPos.y + 10, rPos.z + Math.cos(this.replayAngle) * 34);
+        this.camPosCurrent.lerp(target, 1 - Math.exp(-6 * dt));
+        this.camera.position.copy(this.camPosCurrent);
+        this.camera.lookAt(rPos);
+      }
+      this.camera.fov = rf.afterburner ? 80 : 66;
+      this.camera.updateProjectionMatrix();
+      return;
+    }
+
+    const interpQ = quatSlerp(this.aircraft.prevQuaternion, this.aircraft.quaternion, alpha);
+    const jetPos = this._vec3.set(
+      this.aircraft.prevPosition.x + (this.aircraft.position.x - this.aircraft.prevPosition.x) * alpha,
+      this.aircraft.prevPosition.y + (this.aircraft.position.y - this.aircraft.prevPosition.y) * alpha,
+      this.aircraft.prevPosition.z + (this.aircraft.position.z - this.aircraft.prevPosition.z) * alpha
+    );
+    const jetQuat = this._quat.set(interpQ.x, interpQ.y, interpQ.z, interpQ.w);
+
+    if (this.mode === 'title') {
+      this.cockpitRig.root.visible = false;
+      this.playerRig.root.visible = true;
+      // Frame the VX-9 Wraith in a dramatic 3/4 rear-right hero angle looking across
+      // the wings toward the amber dawn horizon, clouds, and orbital lift spire.
+      const swayX = Math.sin(this.titleOrbitAngle) * 2.4;
+      const swayY = Math.cos(this.titleOrbitAngle * 0.8) * 1.1;
+      const isPortrait = this.height > this.width;
+      const desired = this._vec3b.set(
+        jetPos.x + (isPortrait ? 13.5 : 15.5) + swayX,
+        jetPos.y + (isPortrait ? 5.2 : 4.2) + swayY,
+        jetPos.z + (isPortrait ? 17.5 : 14.5)
+      );
+      if (!this.titleCameraSnapped) {
+        this.camera.position.copy(desired);
+        this.titleCameraSnapped = true;
+      } else {
+        this.camera.position.lerp(desired, 1 - Math.exp(-3.5 * dt));
+      }
+      // Shift lookAt slightly left on landscape so jet sits cleanly in the right two-thirds
+      const lookLeft = isPortrait ? 0 : -4.8;
+      this.camera.lookAt(jetPos.x + lookLeft, jetPos.y + 0.6, jetPos.z - 8);
+      this.camera.fov = isPortrait ? 54 : 48;
+      this.camera.updateProjectionMatrix();
+      return;
+    }
+
+    const camMode = this.profile.settings.cameraMode;
+    const isCockpit = camMode === 'cockpit';
+    this.cockpitRig.root.visible = isCockpit;
+    this.playerRig.root.visible = !isCockpit;
+
+    const fwd = getAircraftForward(interpQ);
+    const up = getAircraftUp(interpQ);
+    const right = getAircraftRight(interpQ);
+
+    if (isCockpit) {
+      this.camera.position.set(
+        jetPos.x + up.x * 1.2 + fwd.x * 1.8,
+        jetPos.y + up.y * 1.2 + fwd.y * 1.8,
+        jetPos.z + up.z * 1.2 + fwd.z * 1.8
+      );
+      this.camera.quaternion.copy(jetQuat);
+
+      // Animate cockpit stick, throttle lever, and warning indicator
+      this.cockpitRig.stickPivot.rotation.z = -this.aircraft.controlSurfaceRoll * 0.28;
+      this.cockpitRig.stickPivot.rotation.x = this.aircraft.controlSurfacePitch * 0.28;
+      this.cockpitRig.throttleLever.position.z = -0.35 - this.aircraft.throttle * 0.22;
+      const incoming = this.missiles.some((m) => m.active && !m.friendly && m.targetId === 'player');
+      this.cockpitRig.warningMat.emissiveIntensity = incoming || this.aircraft.stalling ? 2.2 : 0.0;
+    } else if (camMode === 'chase') {
+      const targetPos = this._vec3b.set(
+        jetPos.x - fwd.x * 23 + up.x * 6.5,
+        jetPos.y - fwd.y * 23 + up.y * 6.5,
+        jetPos.z - fwd.z * 23 + up.z * 6.5
+      );
+      this.camPosCurrent.lerp(targetPos, 1 - Math.exp(-8.5 * dt));
+      this.camQuatCurrent.slerp(jetQuat, 1 - Math.exp(-7.5 * dt));
+      this.camera.position.copy(this.camPosCurrent);
+      this.camera.quaternion.copy(this.camQuatCurrent);
+    } else if (camMode === 'wing') {
+      const targetPos = this._vec3b.set(
+        jetPos.x + right.x * 15 - fwd.x * 9 + up.x * 4,
+        jetPos.y + right.y * 15 - fwd.y * 9 + up.y * 4,
+        jetPos.z + right.z * 15 - fwd.z * 9 + up.z * 4
+      );
+      this.camPosCurrent.lerp(targetPos, 1 - Math.exp(-7 * dt));
+      this.camera.position.copy(this.camPosCurrent);
+      this.camera.lookAt(jetPos.x + fwd.x * 18, jetPos.y + fwd.y * 18, jetPos.z + fwd.z * 18);
+    } else if (camMode === 'tactical') {
+      const targetPos = this._vec3b.set(jetPos.x, jetPos.y + 185, jetPos.z + 125);
+      this.camPosCurrent.lerp(targetPos, 1 - Math.exp(-4.5 * dt));
+      this.camera.position.copy(this.camPosCurrent);
+      this.camera.lookAt(jetPos);
+    } else {
+      // Orbit camera (formerly replay camera)
+      this.replayAngle += dt * 0.45;
+      const targetPos = this._vec3b.set(
+        jetPos.x + Math.sin(this.replayAngle) * 32,
+        jetPos.y + 9,
+        jetPos.z + Math.cos(this.replayAngle) * 32
