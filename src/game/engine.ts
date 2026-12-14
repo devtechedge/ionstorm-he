@@ -2421,4 +2421,488 @@ export class IonstormEngine {
       const targetPos = this._vec3b.set(
         jetPos.x + Math.sin(this.replayAngle) * 32,
         jetPos.y + 9,
-        jetPos.z + Math.cos(this.replayAngle) * 32
+        jetPos.z + Math.cos(this.replayAngle) * 32
+      );
+      this.camPosCurrent.lerp(targetPos, 1 - Math.exp(-4.5 * dt));
+      this.camera.position.copy(this.camPosCurrent);
+      this.camera.lookAt(jetPos);
+    }
+
+    // Apply decaying trauma camera shake
+    if (shakeAmt > 0.002) {
+      this.camera.position.x += (Math.random() - 0.5) * shakeAmt * 2.1;
+      this.camera.position.y += (Math.random() - 0.5) * shakeAmt * 2.1;
+    }
+
+    // Dynamic FOV sensation on afterburner
+    const targetFov = this.aircraft.afterburner ? 82 : 68 + clamp((this.aircraft.airspeed - 120) / 180, 0, 1) * 7;
+    this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetFov, 5.5, dt);
+    this.camera.updateProjectionMatrix();
+  }
+
+  private emitHud(): void {
+    const selected = this.enemies.find((e) => e.id === this.selectedTargetId && e.koTimer <= 0) || null;
+    const projections: HudProjection[] = [];
+    const radarContacts: RadarContact[] = [];
+    const radarRange = 2200;
+
+    const projectVec = (pos: Vec3): { x: number; y: number; inFront: boolean } => {
+      this._vec3.set(pos.x, pos.y, pos.z).project(this.camera);
+      const inFront = this._vec3.z >= -1 && this._vec3.z <= 1;
+      return {
+        x: (this._vec3.x + 1) * 0.5,
+        y: (1 - this._vec3.y) * 0.5,
+        inFront,
+      };
+    };
+
+    for (const e of this.enemies) {
+      if (e.koTimer > 0) continue;
+      if (e.cloakActive && e.archetype === 'phantom') continue;
+      const dist = Math.hypot(
+        e.position.x - this.aircraft.position.x,
+        e.position.y - this.aircraft.position.y,
+        e.position.z - this.aircraft.position.z
+      );
+
+      // Radar relative coordinates
+      const relWorld: Vec3 = {
+        x: e.position.x - this.aircraft.position.x,
+        y: e.position.y - this.aircraft.position.y,
+        z: e.position.z - this.aircraft.position.z,
+      };
+      const localRel = inverseRotateVecByQuat(relWorld, this.aircraft.quaternion);
+      radarContacts.push({
+        id: e.id,
+        dx: clamp(localRel.x / radarRange, -0.95, 0.95),
+        dz: clamp(localRel.z / radarRange, -0.95, 0.95),
+        dy: localRel.y > 40 ? 1 : localRel.y < -40 ? -1 : 0,
+        friendly: Boolean(e.isFriendly),
+        selected: e.id === this.selectedTargetId,
+        missile: false,
+        objective: Boolean(e.isObjectiveTarget),
+        boss: e.archetype === 'boss_archon',
+      });
+
+      const proj = projectVec(e.position);
+      const isSelected = e.id === this.selectedTargetId;
+      let leadX: number | undefined;
+      let leadY: number | undefined;
+      let leadVisible = false;
+      if (isSelected && !e.isFriendly) {
+        const leadPt = computeLeadPoint(
+          this.aircraft.position,
+          e.position,
+          e.velocity,
+          WEAPON_SPECS.cannon.muzzleSpeed + this.aircraft.airspeed * 0.45,
+          2.2
+        );
+        const lp = projectVec(leadPt);
+        if (lp.inFront && lp.x >= 0.02 && lp.x <= 0.98 && lp.y >= 0.02 && lp.y <= 0.98) {
+          leadX = lp.x;
+          leadY = lp.y;
+          leadVisible = true;
+        }
+      }
+
+      projections.push({
+        id: e.id,
+        label: e.callsign,
+        x: clamp(proj.x, 0.05, 0.95),
+        y: clamp(proj.y, 0.08, 0.92),
+        leadX,
+        leadY,
+        leadVisible,
+        inFront: proj.inFront,
+        distance: Math.round(dist),
+        hpRatio: clamp(e.hp / Math.max(1, e.maxHp), 0, 1),
+        shieldRatio: e.maxShield > 0 ? clamp(e.shield / e.maxShield, 0, 1) : 0,
+        locked: this.weapons.lockStatus === 'locked' && this.weapons.lockTargetId === e.id,
+        locking: this.weapons.lockStatus === 'acquiring' && this.weapons.lockTargetId === e.id,
+        isSelected,
+        friendly: Boolean(e.isFriendly),
+        isObjective: Boolean(e.isObjectiveTarget),
+        archetype: e.archetype,
+        maneuver: e.maneuver,
+      });
+    }
+
+    // Add only the next active relay ring (plus harvester / active extraction gate) so markers never overlap
+    let nextRingAdded = false;
+    for (const st of this.structures) {
+      if (st.destroyed) continue;
+      if (st.kind === 'relay_ring') {
+        if (this.passedRings.has(st.id) || nextRingAdded) continue;
+        nextRingAdded = true;
+      }
+      if (st.kind === 'extraction_gate' && !st.active) continue;
+      if (st.kind === 'lift_tower') continue;
+      const dist = Math.hypot(
+        st.position.x - this.aircraft.position.x,
+        st.position.y - this.aircraft.position.y,
+        st.position.z - this.aircraft.position.z
+      );
+      const proj = projectVec(st.position);
+      projections.push({
+        id: st.id,
+        label: st.kind === 'relay_ring' ? 'RING' : st.kind === 'extraction_gate' ? 'EXTRACT' : st.name,
+        x: clamp(proj.x, 0.05, 0.95),
+        y: clamp(proj.y, 0.08, 0.92),
+        inFront: proj.inFront,
+        distance: Math.round(dist),
+        hpRatio: clamp(st.hp / Math.max(1, st.maxHp), 0, 1),
+        shieldRatio: 0,
+        locked: false,
+        locking: false,
+        isSelected: false,
+        friendly: st.friendly,
+        isObjective: true,
+        archetype: st.kind,
+      });
+    }
+
+    // Incoming missile radar contacts
+    let incomingMissileWarning = false;
+    let incomingMissileDistance = 9999;
+    for (const m of this.missiles) {
+      if (!m.active || m.friendly) continue;
+      if (m.targetId === 'player') {
+        incomingMissileWarning = true;
+        const d = Math.hypot(
+          m.position.x - this.aircraft.position.x,
+          m.position.y - this.aircraft.position.y,
+          m.position.z - this.aircraft.position.z
+        );
+        incomingMissileDistance = Math.min(incomingMissileDistance, d);
+      }
+      const localRel = inverseRotateVecByQuat(
+        {
+          x: m.position.x - this.aircraft.position.x,
+          y: m.position.y - this.aircraft.position.y,
+          z: m.position.z - this.aircraft.position.z,
+        },
+        this.aircraft.quaternion
+      );
+      radarContacts.push({
+        id: `m_${m.id}`,
+        dx: clamp(localRel.x / radarRange, -0.95, 0.95),
+        dz: clamp(localRel.z / radarRange, -0.95, 0.95),
+        dy: 0,
+        friendly: false,
+        selected: false,
+        missile: true,
+        objective: false,
+        boss: false,
+      });
+    }
+
+    const defended = this.structures.find((s) => (s.kind === 'platform' || s.kind === 'harvester') && !s.destroyed);
+
+    // Progressive tutorial hint on OP-01
+    let tutorialHint: string | null = null;
+    if (this.activeMission.id === 'redline') {
+      if (this.elapsedMissionSec < 12) {
+        tutorialHint = 'Steer through the cyan relay rings ahead';
+      } else if (this.kills === 0) {
+        tutorialHint = 'Lead the reticle on target and fire Cannon [Space]';
+      } else if (this.weapons.lockStatus === 'locked') {
+        tutorialHint = 'Lock acquired - launch Missile [E]';
+      } else if (incomingMissileWarning) {
+        tutorialHint = 'Incoming missile - deploy Flares [F]';
+      }
+    }
+
+    const snapshot: HudSnapshot = {
+      speedKts: Math.round(this.aircraft.airspeed * 1.94384),
+      mach: Number(((this.aircraft.airspeed * 1.94384) / 661).toFixed(2)),
+      altitudeM: Math.round(this.aircraft.altitude),
+      headingDeg: Math.round(this.aircraft.headingDeg),
+      pitchDeg: Math.round(this.aircraft.pitchDeg),
+      rollDeg: Math.round(this.aircraft.rollDeg),
+      throttlePct: Math.round(clamp(this.aircraft.throttle, 0, 1.2) * 100),
+      afterburner: this.aircraft.afterburner,
+      gLoad: Number(this.aircraft.gLoad.toFixed(1)),
+      aoaDeg: Math.round(this.aircraft.aoaDeg),
+      sideslipDeg: Math.round(this.aircraft.sideslipDeg),
+      verticalSpeedMps: Math.round(this.aircraft.verticalSpeedMps),
+      energyM: Math.round(this.aircraft.energy),
+      dynamicPressureKpa: Number(this.aircraft.dynamicPressureKpa.toFixed(1)),
+      stalling: this.aircraft.stalling,
+      overspeed: this.aircraft.overspeed,
+      fuelPct: Math.round(this.aircraft.fuel),
+      hullPct: Math.round((this.vitals.hull / Math.max(1, this.vitals.maxHull)) * 100),
+      shieldPct: Math.round((this.vitals.shield / Math.max(1, this.vitals.maxShield)) * 100),
+      cannonHeatPct: Math.round(this.weapons.cannonHeat * 100),
+      cannonOverheated: this.weapons.cannonOverheated,
+      missiles: this.weapons.missileCount,
+      maxMissiles: this.weapons.maxMissiles,
+      missileReloadPct: Math.round((this.weapons.missileReloadTimer / WEAPON_SPECS.missile.reloadSec) * 100),
+      ionChargePct: Math.round(this.weapons.ionCharge * 100),
+      flares: this.weapons.flareCount,
+      maxFlares: this.weapons.maxFlares,
+      shieldBurstCooldown: Number(this.weapons.shieldBurstCooldown.toFixed(1)),
+      shieldBurstActive: this.weapons.shieldBurstActiveTimer > 0,
+      lockStatus: this.weapons.lockStatus,
+      lockProgress: this.weapons.lockProgress,
+      selectedTarget: selected
+        ? {
+            id: selected.id,
+            callsign: selected.callsign,
+            archetype: ENEMY_SPECS[selected.archetype].name,
+            distance: Math.round(
+              Math.hypot(
+                selected.position.x - this.aircraft.position.x,
+                selected.position.y - this.aircraft.position.y,
+                selected.position.z - this.aircraft.position.z
+              )
+            ),
+            hpPct: Math.round((selected.hp / Math.max(1, selected.maxHp)) * 100),
+            shieldPct: selected.maxShield > 0 ? Math.round((selected.shield / selected.maxShield) * 100) : 0,
+            aiState: selected.aiState,
+            maneuver: selected.maneuver,
+            trackQuality: Number(selected.trackQuality.toFixed(2)),
+            telegraphing: selected.telegraphActive,
+            bossPhase: selected.archetype === 'boss_archon' ? selected.bossPhase : undefined,
+            components:
+              selected.components.length > 0
+                ? selected.components.map((c) => ({
+                    id: c.id,
+                    label: c.label,
+                    hpPct: Math.round((c.hp / Math.max(1, c.maxHp)) * 100),
+                    destroyed: c.destroyed,
+                    effect: c.effect,
+                  }))
+                : undefined,
+          }
+        : null,
+      incomingMissileWarning,
+      incomingMissileDistance: Math.round(incomingMissileDistance),
+      rwrThreats: buildRwrThreats(
+        this.aircraft.position,
+        this.aircraft.quaternion,
+        this.missiles,
+        this.enemies
+          .filter((e) => !e.isFriendly && e.koTimer <= 0 && e.telegraphActive)
+          .map((e) => ({
+            id: e.id,
+            position: e.position,
+            kind: e.archetype === 'lance' ? 'lance' : 'lock',
+            severity: e.archetype === 'boss_archon' ? 0.95 : 0.72,
+          }))
+      ),
+      threatTelegraph: this.enemies.some((e) => !e.isFriendly && e.telegraphActive),
+      inStormHazard: this.inStormHazard,
+      ionInterference: Number(this.weather.ionInterference.toFixed(2)),
+      turbulenceIntensity: Number(this.weather.turbulenceIntensity.toFixed(2)),
+      inCloud: this.weather.inCloud,
+      lightningWarning: this.weather.lightningWarning,
+      hitMarkerTimer: this.hitMarkerTimer,
+      killBanner: this.killBanner,
+      radioMessage: this.radioMessage,
+      damageFlash: clamp(this.vitals.damageFlashTimer / 0.28, 0, 1),
+      score: Math.round(this.score),
+      kills: this.kills,
+      elapsedSec: Math.round(this.elapsedMissionSec),
+      waveIndex: this.director.firedWaves.size,
+      totalWaves: this.activeMission.waves.length,
+      objectives: this.objectives.map((o) => ({ ...o })),
+      missionId: this.activeMission.id,
+      missionTitle: this.activeMission.title,
+      cameraMode: this.profile.settings.cameraMode,
+      projections,
+      radarContacts,
+      structureAlert: defended
+        ? { name: defended.name, hpPct: Math.round((defended.hp / Math.max(1, defended.maxHp)) * 100) }
+        : null,
+      tutorialHint,
+      hasWingman: this.enemies.some((e) => e.isFriendly && e.hp > 0 && e.koTimer <= 0),
+      wingmanCommand: this.wingmanCommand,
+      replayAvailable: this.replay.hasData(),
+    };
+
+    this.lastHudSnapshot = snapshot;
+    this.callbacks.onHudUpdate(snapshot);
+  }
+
+  public setWingmanCommand(cmd: WingmanCommand): void {
+    this.wingmanCommand = cmd;
+    const labelMap: Record<WingmanCommand, string> = {
+      attack_target: 'Wingman: Engaging your target.',
+      cover_me: 'Wingman: Covering your six.',
+      engage_nearest: 'Wingman: Weapons free.',
+      regroup: 'Wingman: Rejoining formation.',
+      defend_objective: 'Wingman: Defending objective.',
+    };
+    this.radioMessage = labelMap[cmd];
+    this.radioTimer = 2.6;
+  }
+
+  public startReplay(): boolean {
+    if (!this.replay.startPlayback()) return false;
+    this.clearReplayMeshes();
+    this.mode = 'replay';
+    this.enemyGroup.visible = false;
+    this.missileGroup.visible = false;
+    this.flareGroup.visible = false;
+    this.replayEnemyGroup.visible = true;
+    this.replayMissileGroup.visible = true;
+    this.replayFrameCache = this.replay.stepPlayback(0);
+    this.replayUiTimer = 0;
+    this.callbacks.onReplayState?.(this.replay.getUiState());
+    return true;
+  }
+
+  public stopReplay(returnTo: GameModeState = 'gameover'): void {
+    this.replay.stopPlayback();
+    this.replayFrameCache = null;
+    this.clearReplayMeshes();
+    this.enemyGroup.visible = true;
+    this.missileGroup.visible = true;
+    this.flareGroup.visible = true;
+    this.replayEnemyGroup.visible = false;
+    this.replayMissileGroup.visible = false;
+    for (const st of this.structures) {
+      const mesh = this.structureMeshes.get(st.id);
+      if (!mesh) continue;
+      mesh.visible =
+        st.kind === 'relay_ring'
+          ? !this.passedRings.has(st.id)
+          : st.kind === 'extraction_gate'
+            ? true
+            : !st.destroyed;
+    }
+    this.mode = returnTo;
+    this.callbacks.onReplayState?.(this.replay.getUiState());
+  }
+
+  public toggleReplayPlay(): void {
+    this.replay.playing = !this.replay.playing;
+    this.callbacks.onReplayState?.(this.replay.getUiState());
+  }
+
+  public scrubReplay(ratio: number): void {
+    this.replay.setScrubNormalized(ratio);
+    this.replayFrameCache = this.replay.sampleInterpolated(this.replay.playheadSec);
+    this.callbacks.onReplayState?.(this.replay.getUiState());
+  }
+
+  public jumpReplayTime(timeSec: number): void {
+    this.replay.jumpToTime(this.replay.getStartTime() + timeSec);
+    this.replayFrameCache = this.replay.sampleInterpolated(this.replay.playheadSec);
+    this.callbacks.onReplayState?.(this.replay.getUiState());
+  }
+
+  public setReplaySpeed(speed: number): void {
+    this.replay.speed = clamp(speed, 0.25, 2.0);
+    this.callbacks.onReplayState?.(this.replay.getUiState());
+  }
+
+  public setReplayCamera(cam: ReplayCameraMode): void {
+    this.replay.camera = cam;
+    this.callbacks.onReplayState?.(this.replay.getUiState());
+  }
+
+  private handleResize(): void {
+    if (!this.renderer || !this.camera) return;
+    this.width = Math.max(320, this.container.clientWidth || window.innerWidth);
+    this.height = Math.max(240, this.container.clientHeight || window.innerHeight);
+    this.camera.aspect = this.width / this.height;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(this.width, this.height);
+  }
+
+  private handleContextLost = (e: Event): void => {
+    e.preventDefault();
+    this.callbacks.onWebglStatus(true, false);
+  };
+
+  private handleContextRestored = (): void => {
+    this.callbacks.onWebglStatus(false, false);
+  };
+
+  private afterDraw(cb: () => void): void {
+    const gl = this.renderer.getContext() as WebGL2RenderingContext;
+    if (!gl || typeof gl.fenceSync !== 'function') {
+      this.frameId = window.setTimeout(cb, 80);
+      return;
+    }
+    const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    gl.flush();
+    const poll = () => {
+      if (this.disposed) return;
+      const state = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
+      if (state === gl.UNSIGNALED) {
+        this.frameId = window.setTimeout(poll, 5);
+      } else {
+        if (sync) gl.deleteSync(sync);
+        this.frameId = window.setTimeout(cb, 80);
+      }
+    };
+    this.frameId = window.setTimeout(poll, 5);
+  }
+
+  private startLoop(): void {
+    const tick = () => {
+      if (this.disposed) return;
+      const now = performance.now();
+      const rawDt = clamp((now - this.lastTimeMs) / 1000, 0.001, 0.05);
+      this.lastTimeMs = now;
+
+      if (this.mode === 'replay') {
+        this.replayFrameCache = this.replay.stepPlayback(rawDt);
+        this.replayUiTimer += rawDt;
+        if (this.replayUiTimer >= 0.1) {
+          this.replayUiTimer = 0;
+          this.callbacks.onReplayState?.(this.replay.getUiState());
+        }
+      } else if (this.hitstopTimer > 0) {
+        this.hitstopTimer = Math.max(0, this.hitstopTimer - rawDt);
+      } else {
+        this.accumulator += rawDt;
+        let steps = 0;
+        while (this.accumulator >= FIXED_DT && steps < 4) {
+          this.stepSimulation(FIXED_DT);
+          this.accumulator -= FIXED_DT;
+          steps++;
+        }
+      }
+
+      const interpAlpha = this.mode === 'playing' ? clamp(this.accumulator / FIXED_DT, 0, 1) : 1;
+      this.updateVisuals(rawDt, interpAlpha);
+      this.renderer.render(this.scene, this.camera);
+
+      this.hudEmitTimer += rawDt;
+      if (this.mode === 'playing' && this.hudEmitTimer >= 0.095) {
+        this.hudEmitTimer = 0;
+        this.emitHud();
+      }
+
+      if (this.isSoftwareGl) {
+        this.afterDraw(tick);
+      } else {
+        this.frameId = requestAnimationFrame(tick);
+      }
+    };
+    this.frameId = requestAnimationFrame(tick);
+  }
+
+  public dispose(): void {
+    this.disposed = true;
+    cancelAnimationFrame(this.frameId);
+    clearTimeout(this.frameId);
+    this.resizeObserver?.disconnect();
+    this.clearDynamicMeshes();
+    this.missileGeo.dispose();
+    this.missileFriendlyMat.dispose();
+    this.missileEnemyMat.dispose();
+    this.input.detach();
+    this.audio.dispose();
+    this.textures?.dispose();
+    if (this.renderer) {
+      this.renderer.domElement.removeEventListener('webglcontextlost', this.handleContextLost);
+      this.renderer.domElement.removeEventListener('webglcontextrestored', this.handleContextRestored);
+      this.renderer.dispose();
+      this.renderer.domElement.remove();
+    }
+  }
+}
