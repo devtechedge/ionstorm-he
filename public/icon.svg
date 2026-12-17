@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="96" fill="#081221"/>
+  <path d="M256 64 L318 238 L448 336 L448 372 L308 326 L286 418 L340 450 L340 468 L256 444 L172 468 L172 450 L226 418 L204 326 L64 372 L64 336 L194 238 Z" fill="#cbd5e1"/>
+  <path d="M256 96 L282 220 L256 266 L230 220 Z" fill="#0f172a"/>
+  <path d="M256 122 L270 198 L256 218 L242 198 Z" fill="#f5a524"/>
+  <path d="M108 342 L198 278 L206 310 L122 356 Z" fill="#22d3ee"/>
+  <path d="M404 342 L314 278 L306 310 L390 356 Z" fill="#22d3ee"/>
+  <circle cx="256" cy="404" r="14" fill="#22d3ee"/>
+</svg>
