@@ -77,13 +77,13 @@ test.describe('IONSTORM: SKYFRONT - OVERDRIVE IV E2E suite', () => {
     expect(mslMatch, `Unexpected missile HUD text: ${initialMslText}`).toBeTruthy();
     const startMissiles = Number(mslMatch![1]);
 
-    // Hold Space briefly to fire cannon and build heat
+    // Hold Space and poll while the key is down: under software GL the loop may
+    // process only a few frames in a fixed sleep, so heat must be awaited, not timed.
     await page.keyboard.down('Space');
-    await page.waitForTimeout(900);
-    await page.keyboard.up('Space');
     await expect
-      .poll(async () => (await gunEl.textContent()) ?? '', { timeout: 5000 })
+      .poll(async () => (await gunEl.textContent()) ?? '', { timeout: 15_000 })
       .not.toBe('GUN 100%');
+    await page.keyboard.up('Space');
 
     // Launch guided missile with E and verify count decrements
     await page.keyboard.press('e');
@@ -117,7 +117,7 @@ test.describe('IONSTORM: SKYFRONT - OVERDRIVE IV E2E suite', () => {
     await expect(page.getByTestId('hud-speed')).toBeVisible();
 
     // Let simulation run briefly so ReplayRecorder buffers multiple frames
-    await page.waitForTimeout(1600);
+    await page.waitForTimeout(2500);
     await page.keyboard.press('e');
     await page.waitForTimeout(500);
 
@@ -132,7 +132,8 @@ test.describe('IONSTORM: SKYFRONT - OVERDRIVE IV E2E suite', () => {
 
     // Enter Combat Replay from Pause modal and exercise play/pause, speed, camera & scrubber
     const replayBtn = page.getByRole('button', { name: 'Watch Replay' });
-    await expect(replayBtn).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Resume Flight' })).toBeVisible();
+    await expect(replayBtn).toBeVisible({ timeout: 15_000 });
     await replayBtn.click();
 
     const replayBar = page.getByTestId('replay-bar');
