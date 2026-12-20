@@ -444,10 +444,14 @@ export class IonstormEngine {
           void main() {
             vec3 dir = normalize(vWorldPos);
             float h = clamp(dir.y, -0.25, 1.0);
-            vec3 col = mix(uHorizon, uMid, smoothstep(-0.02, 0.28, h));
-            col = mix(col, uZenith, smoothstep(0.24, 0.85, h));
+            vec3 col = mix(uHorizon, uMid, smoothstep(-0.04, 0.24, h));
+            col = mix(col, uZenith, smoothstep(0.2, 0.84, h));
+            // Subtle warm atmospheric haze band right along the horizon seam
+            float band = exp(-pow((h - 0.015) * 9.0, 2.0));
+            col = mix(col, mix(uHorizon, uSunColor, 0.28), band * 0.42);
+            // Mie forward scatter halo + crisp solar disk
             float sunDot = max(dot(dir, normalize(uSunDir)), 0.0);
-            col += uSunColor * (pow(sunDot, 18.0) * 0.35 + pow(sunDot, 180.0) * 1.4);
+            col += uSunColor * (pow(sunDot, 8.0) * 0.22 + pow(sunDot, 36.0) * 0.38 + pow(sunDot, 220.0) * 1.65);
             gl_FragColor = vec4(col, 1.0);
           }
         `,
@@ -1192,6 +1196,7 @@ export class IonstormEngine {
         WEAPON_SPECS.cannon.maxLife,
         WEAPON_SPECS.cannon.radius
       );
+      this.spawnBurst(muzzlePos, 2, 0xfef08a, 42, 0.95);
       this.shotsFired++;
       this.audio.playCannon();
     }
@@ -1217,6 +1222,8 @@ export class IonstormEngine {
         WEAPON_SPECS.ion.maxLife,
         WEAPON_SPECS.ion.radius
       );
+      this.spawnBurst(muzzlePos, 14, 0x22d3ee, 130, 1.9);
+      this.spawnBurst(muzzlePos, 8, 0xe0f2fe, 75, 1.3);
       this.shotsFired++;
       this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.22);
       this.audio.playIon();
@@ -1235,6 +1242,8 @@ export class IonstormEngine {
       };
       const lockedId = this.weapons.lockStatus === 'locked' ? this.weapons.lockTargetId : null;
       this.spawnMissile('player', true, launchPos, this.aircraft.quaternion, Math.max(170, this.aircraft.airspeed + 45), lockedId);
+      this.spawnBurst(launchPos, 7, 0xfef3c7, 62, 1.45);
+      this.spawnBurst(launchPos, 5, 0x94a3b8, 35, 1.6);
       this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.18);
       this.audio.playMissileLaunch();
       this.triggerHaptic(45);
@@ -1246,15 +1255,13 @@ export class IonstormEngine {
       this.weapons.flareCooldown = WEAPON_SPECS.flare.cooldownSec;
       for (let i = 0; i < 2; i++) {
         const offset = (i === 0 ? -1 : 1) * 4;
-        this.spawnFlare(
-          true,
-          {
-            x: this.aircraft.position.x + right.x * offset,
-            y: this.aircraft.position.y - 1.5,
-            z: this.aircraft.position.z + right.z * offset,
-          },
-          this.aircraft.velocity
-        );
+        const fPos = {
+          x: this.aircraft.position.x + right.x * offset,
+          y: this.aircraft.position.y - 1.5,
+          z: this.aircraft.position.z + right.z * offset,
+        };
+        this.spawnFlare(true, fPos, this.aircraft.velocity);
+        this.spawnBurst(fPos, 6, 0xffd166, 55, 1.3);
       }
       this.audio.playFlare();
       this.triggerHaptic(25);
@@ -1265,6 +1272,7 @@ export class IonstormEngine {
       this.weapons.shieldBurstCooldown = WEAPON_SPECS.shieldBurst.cooldownSec;
       this.weapons.shieldBurstActiveTimer = WEAPON_SPECS.shieldBurst.durationSec;
       this.vitals.shield = Math.min(this.vitals.maxShield, this.vitals.shield + WEAPON_SPECS.shieldBurst.instantRestore);
+      this.spawnBurst(this.aircraft.position, 12, 0x22d3ee, 85, 1.4);
       this.radioMessage = 'Shield overcharge active.';
       this.radioTimer = 2.4;
       this.audio.playIon();
@@ -1731,9 +1739,10 @@ export class IonstormEngine {
         this.radioTimer = 2.0;
       }
       m.trailTimer += dt;
-      if (m.trailTimer > 0.04) {
+      if (m.trailTimer > 0.032) {
         m.trailTimer = 0;
-        this.spawnBurst(m.position, 1, m.friendly ? 0xe0f2fe : 0xfda4af, 12, 1.35);
+        this.spawnBurst(m.position, 1, m.friendly ? 0xe0f2fe : 0xfda4af, 10, 1.55);
+        this.spawnBurst(m.position, 1, m.friendly ? 0xf59e0b : 0xd946ef, 18, 0.85);
       }
 
       let detonate = m.life >= m.maxLife;
@@ -1846,7 +1855,16 @@ export class IonstormEngine {
     e.shield = Math.max(0, e.shield - res.shieldDamage);
     e.hitFlash = 0.08;
 
-    this.spawnBurst(hitPos, res.shieldDamage > 0 ? 5 : 6, res.shieldDamage > 0 ? 0xe879f9 : 0xf5a524, 75, 1.5);
+    this.spawnBurst(
+      hitPos,
+      res.shieldDamage > 0 ? 7 : 8,
+      res.shieldDamage > 0 ? 0xe879f9 : 0xf5a524,
+      res.shieldDamage > 0 ? 92 : 84,
+      res.shieldDamage > 0 ? 1.65 : 1.45
+    );
+    if (res.shieldDamage > 0 && res.absorbedByFrontArc) {
+      this.spawnBurst(hitPos, 3, 0x38e8ff, 65, 1.2);
+    }
     if (fromPlayer) {
       this.shotsHit++;
       this.hitMarkerTimer = 0.14;
@@ -1857,17 +1875,21 @@ export class IonstormEngine {
     }
 
     if (e.hp <= 0 && e.koTimer <= 0) {
-      e.koTimer = e.archetype === 'boss_archon' ? 1.1 : 0.42;
+      const isBoss = e.archetype === 'boss_archon';
+      e.koTimer = isBoss ? 1.1 : 0.42;
       this.kills++;
       if (fromMissile && fromPlayer) this.missileKills++;
       this.score += e.scoreValue;
       this.killBanner = `${e.callsign} DOWN +${e.scoreValue}`;
       this.killBannerTimer = 2.6;
-      this.hitstopTimer = e.archetype === 'boss_archon' ? 0.08 : 0.04;
-      this.shakeTrauma = Math.min(1, this.shakeTrauma + (e.archetype === 'boss_archon' ? 0.85 : 0.3));
-      this.spawnBurst(e.position, e.archetype === 'boss_archon' ? 42 : 22, 0xf5a524, 210, e.archetype === 'boss_archon' ? 5.2 : 2.9);
-      this.audio.playExplosion(e.archetype === 'boss_archon' || e.archetype === 'guardian');
-      this.triggerHaptic(e.archetype === 'boss_archon' ? [60, 40, 120] : 50);
+      this.hitstopTimer = isBoss ? 0.08 : 0.04;
+      this.shakeTrauma = Math.min(1, this.shakeTrauma + (isBoss ? 0.85 : 0.3));
+      // Layered explosion: hot white/amber core + dark smoke/debris ring
+      this.spawnBurst(e.position, isBoss ? 24 : 12, 0xfef3c7, isBoss ? 240 : 170, isBoss ? 5.8 : 3.2);
+      this.spawnBurst(e.position, isBoss ? 30 : 16, 0xf5a524, isBoss ? 210 : 160, isBoss ? 4.8 : 2.6);
+      this.spawnBurst(e.position, isBoss ? 18 : 9, 0x334155, isBoss ? 115 : 88, isBoss ? 4.4 : 2.4);
+      this.audio.playExplosion(isBoss || e.archetype === 'guardian');
+      this.triggerHaptic(isBoss ? [60, 40, 120] : 50);
       this.replay.recordEvent(this.elapsedMissionSec, 'kill', `${e.callsign} KO`);
     }
   }
@@ -1982,6 +2004,7 @@ export class IonstormEngine {
   private updateVisuals(dt: number, alpha: number): void {
     // Animate mission landmarks & lightning telegraph beams
     if (this.envBuilt) {
+      this.envBuilt.cloudSeaMat.uniforms.uTime.value = this.simTime;
       for (let i = 0; i < this.envBuilt.animatedParts.length; i++) {
         this.envBuilt.animatedParts[i].rotation.z += dt * (i % 2 === 0 ? 0.25 : -0.18);
       }
@@ -2220,6 +2243,9 @@ export class IonstormEngine {
       if (mesh) {
         mesh.position.set(f.position.x, f.position.y, f.position.z);
         mesh.scale.setScalar(1 + Math.sin(this.simTime * 28 + f.id) * 0.25);
+      }
+      if (this.rng() < 0.45) {
+        this.spawnBurst(f.position, 1, 0xfef3c7, 22, 0.95);
       }
     }
 

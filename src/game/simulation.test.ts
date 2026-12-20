@@ -835,3 +835,33 @@ test('quaternion-rotated OBB slab test faithfully checks component silhouettes',
   );
   assert.equal(miss, null, 'Segment clearing rotated OBB upper face must miss');
 });
+
+test('enemy turnClBoost couples lift and induced drag consistently within maxCL bounds', () => {
+  const levelScout = createEnemyEntity('s_lvl', 'LVL-1', 'scout', { x: 0, y: 600, z: -400 });
+  levelScout.speed = 175;
+  levelScout.velocity = { x: 0, y: 0, z: -175 };
+  stepEnemyAI(levelScout, { x: 0, y: 600, z: -1200 }, { x: 0, y: 0, z: -160 }, [levelScout], 1 / 60, 0.5, {
+    targetHpRatio: 1,
+    airDensityMult: 1,
+  });
+
+  const hardTurnScout = createEnemyEntity('s_trn', 'TRN-1', 'scout', { x: 0, y: 600, z: -400 });
+  hardTurnScout.speed = 175;
+  hardTurnScout.velocity = { x: 0, y: 0, z: -175 };
+  for (let i = 0; i < 45; i++) {
+    stepEnemyAI(hardTurnScout, { x: 320, y: 660, z: -420 }, { x: 0, y: 0, z: 0 }, [hardTurnScout], 1 / 60, i / 60, {
+      targetHpRatio: 1,
+      airDensityMult: 1,
+    });
+  }
+
+  assert.ok(Number.isFinite(hardTurnScout.speed) && hardTurnScout.speed > 0);
+  assert.ok(Number.isFinite(hardTurnScout.aoaDeg) && Math.abs(hardTurnScout.aoaDeg) <= 40);
+  // Hard sustained lateral turn should redirect velocity laterally via coupled lift without runaway speed gain
+  assert.ok(Math.abs(hardTurnScout.velocity.x) > 10, `Expected lateral velocity from turning lift, got ${hardTurnScout.velocity.x}`);
+  assert.ok(
+    hardTurnScout.speed <= levelScout.speed + 25,
+    `Hard turn must not produce unphysical free speed (turn=${hardTurnScout.speed.toFixed(1)}, level=${levelScout.speed.toFixed(1)})`
+  );
+});
+

@@ -919,14 +919,24 @@ export function stepEnemyAI(
     overspeedDragStart: spec.maxSpeed * 0.9,
   };
 
-  // Lift & drag from shared coefficient curves + turn-induced load factor bleed
+  // Lift & drag from shared coefficient curves + turn-induced load factor bleed (coupled consistently)
   const { cl, stallFactor } = computeLiftCoefficient(aoaRad, aeroParams);
   const turnClBoost = clamp(turnDemand * 0.55, 0, 0.9);
-  const effectiveCl = cl + Math.sign(cl || 1) * turnClBoost * 0.45;
-  const cd = computeDragCoefficient(effectiveCl, stallFactor, speedBefore, enemy.maneuver === 'lag_pursuit' && enemy.closureRate > 60, aeroParams);
+  const effectiveCl = clamp(
+    cl + Math.sign(cl || 1) * turnClBoost * 0.45,
+    -aeroParams.maxCL,
+    aeroParams.maxCL
+  );
+  const cd = computeDragCoefficient(
+    effectiveCl,
+    stallFactor,
+    speedBefore,
+    enemy.maneuver === 'lag_pursuit' && enemy.closureRate > 60,
+    aeroParams
+  );
 
   const velDir = vecNormalize(enemy.velocity);
-  const liftMag = clamp(qDynPre * spec.wingArea * cl, -spec.mass * GRAVITY * 3, spec.mass * GRAVITY * spec.maxG);
+  const liftMag = clamp(qDynPre * spec.wingArea * effectiveCl, -spec.mass * GRAVITY * 3, spec.mass * GRAVITY * spec.maxG);
   const dragMag = qDynPre * spec.wingArea * cd;
   const rawLiftDir = {
     x: newUp.x - velDir.x * vecDot(newUp, velDir),

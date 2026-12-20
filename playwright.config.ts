@@ -35,7 +35,8 @@ export default defineConfig({
   webServer: process.env.E2E_SKIP_SERVER
     ? undefined
     : {
-        command: 'bun run start -- -H 127.0.0.1 -p 3000',
+        command:
+          'node -e "const fs=require(\'node:fs\'); if(fs.existsSync(\'.next/standalone/server.js\')){ fs.cpSync(\'.next/static\',\'.next/standalone/.next/static\',{recursive:true}); if(fs.existsSync(\'public\')) fs.cpSync(\'public\',\'.next/standalone/public\',{recursive:true}); } process.exit(0)" && HOSTNAME=127.0.0.1 PORT=3000 node .next/standalone/server.js',
         url: 'http://127.0.0.1:3000',
         reuseExistingServer: !process.env.CI,
         timeout: 90_000,
