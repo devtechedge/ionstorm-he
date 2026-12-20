@@ -144,16 +144,18 @@ export function IonstormApp() {
 
     // Support ?autostart=1 to jump directly into cockpit flight
     const params = new URLSearchParams(window.location.search);
+    let autoStartTimer: number | null = null;
     if (params.get('autostart') === '1') {
       const mParam = params.get('mission') as MissionId | null;
       const startId: MissionId =
         mParam && ['redline', 'cloudbreak', 'ion_divide', 'black_zenith'].includes(mParam)
           ? mParam
           : 'redline';
-      setTimeout(() => launchMission(startId), 60);
+      autoStartTimer = window.setTimeout(() => launchMission(startId), 60);
     }
 
     return () => {
+      if (autoStartTimer !== null) window.clearTimeout(autoStartTimer);
       engine.dispose();
       engineRef.current = null;
     };

@@ -2,6 +2,24 @@
 
 All notable changes to **IONSTORM: SKYFRONT** are documented in this file.
 
+## [0.3.0] — OVERDRIVE III
+
+### Added
+- **Shared enemy aerodynamic dynamics (`src/game/ai.ts`)**: archetype-specific mass, thrust, wing area, parasite/induced drag, stall speed, AoA, sideslip, turn-induced energy loss, speed-dependent control authority, closure rate, and aspect angle using the shared flight-model coefficients.
+- **Faithful combat replay reconstruction (`src/game/replay.ts`, `src/game/engine.ts`)**: records and independently reconstructs player yaw/control surfaces, enemies (including destroyed boss components, boss phase, cloak, and KO timers), wingman, missiles, projectiles (interpolated), and structure visibility without reading live simulation state during playback.
+- **Quaternion-rotated OBB component hitboxes (`src/game/collision.ts`)**: `intersectSegmentAABB` and `testSweptComponentOBBHit` transform swept projectile segments into the enemy body frame for exact rectangular component silhouettes.
+- **Distinct mission theatre landmarks (`src/game/environment.ts`)**: skyway arches (`redline`), vertical rain-curtain squall shafts (`cloudbreak`), overhead collector halo ring and conduit struts (`ion_divide`), and 220-star zenith field with lift-tether trusses and debris (`black_zenith`).
+- **Executable Playwright E2E suite (`playwright.config.ts`, `tests/e2e/smoke.spec.ts`)**: real `@playwright/test` suite verifying Operations launcher, all 4 missions, Viper-2 wingman bar, pause/settings drawer, mobile landscape touch controls + airbrake, and portrait rotate guard.
+
+### Fixed
+- Fixed `bossSpawned` bug in `src/game/engine.ts` (`this.director.firedWaves.size > 0` replaced with explicit `this.bossSpawned` flag set only when `boss_archon` spawns).
+- Fixed hardcoded `targetHpRatio` (`1`) in `stepEnemyAI`, passing real player/target/structure hull ratios and live `airDensityMult`.
+- Eliminated per-missile `CylinderGeometry` / `MeshBasicMaterial` GPU memory leak by reusing shared missile geometry/materials and disposing them on shutdown; lightning bolt geometries are now disposed on mission clear.
+- Added explicit `pointerId` guards on mobile `BRK` and `FIRE` hold buttons so stray multi-touch events cannot prematurely release them.
+
+### Changed
+- Standardized package management, scripts, CI (`.github/workflows/ci.yml`), and documentation on **Bun** (`bun.lock`, `bun install --frozen-lockfile`), installed `tsx` and `@playwright/test` as devDependencies, and removed 8 unused template dependencies.
+
 ## [0.2.0] — OVERDRIVE II
 
 ### Added

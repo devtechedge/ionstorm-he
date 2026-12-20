@@ -1,6 +1,7 @@
 import { clamp, quatSlerp } from './flight';
 import type {
   EnemyArchetype,
+  ProjectileEntity,
   Quat,
   ReplayCameraMode,
   ReplayEvent,
@@ -17,6 +18,9 @@ export interface ReplayEntitySnap {
   hpRatio: number;
   shieldRatio: number;
   cloakActive: boolean;
+  bossPhase: 1 | 2 | 3;
+  destroyedComponentIds: string[];
+  koTimer: number;
 }
 
 export interface ReplayMissileSnap {
@@ -24,6 +28,21 @@ export interface ReplayMissileSnap {
   friendly: boolean;
   pos: Vec3;
   quat: Quat;
+  spoofed: boolean;
+}
+
+export interface ReplayProjectileSnap {
+  id: number;
+  kind: ProjectileEntity['kind'];
+  friendly: boolean;
+  pos: Vec3;
+  vel: Vec3;
+}
+
+export interface ReplayStructureSnap {
+  id: string;
+  destroyed: boolean;
+  hpRatio: number;
 }
 
 export interface ReplayFrame {
@@ -33,18 +52,25 @@ export interface ReplayFrame {
   afterburner: boolean;
   rollInput: number;
   pitchInput: number;
+  yawInput: number;
   throttle: number;
+  hullRatio: number;
+  shieldRatio: number;
   enemies: ReplayEntitySnap[];
   missiles: ReplayMissileSnap[];
+  projectiles: ReplayProjectileSnap[];
+  structures: ReplayStructureSnap[];
 }
 
 export const REPLAY_MAX_FRAMES = 450; // ~30s at 15 Hz (bounded memory)
 export const REPLAY_RECORD_INTERVAL_SEC = 1 / 15;
 export const REPLAY_MAX_EVENTS = 64;
+export const REPLAY_MAX_PROJECTILES_PER_FRAME = 28;
 
 /**
- * Memory-bounded ring-buffer flight & combat recorder with independent playback,
- * scrubbing, variable speed, camera selection, and discrete combat event markers.
+ * Memory-bounded ring-buffer combat recorder with independent reconstruction
+ * of player, enemies, destroyed boss components, wingman, missiles, projectiles,
+ * structures, scrubbing, variable speed, camera selection, and combat event markers.
  */
 export class ReplayRecorder {
   private frames: ReplayFrame[] = [];
@@ -80,6 +106,9 @@ export class ReplayRecorder {
     this.recordAccum -= REPLAY_RECORD_INTERVAL_SEC;
 
     const frame = buildFrame();
+    if (frame.projectiles.length > REPLAY_MAX_PROJECTILES_PER_FRAME) {
+      frame.projectiles = frame.projectiles.slice(0, REPLAY_MAX_PROJECTILES_PER_FRAME);
+    }
     this.frames.push(frame);
     if (this.frames.length > REPLAY_MAX_FRAMES) {
       this.frames.shift();
@@ -174,6 +203,51 @@ export class ReplayRecorder {
         quat: quatSlerp(ea.quat, eb.quat, t),
         hpRatio: ea.hpRatio + (eb.hpRatio - ea.hpRatio) * t,
         shieldRatio: ea.shieldRatio + (eb.shieldRatio - ea.shieldRatio) * t,
+        bossPhase: t >= 0.5 ? eb.bossPhase : ea.bossPhase,
+        destroyedComponentIds: t >= 0.5 ? eb.destroyedComponentIds : ea.destroyedComponentIds,
+      };
+    });
+
+    const bmById = new Map<number, ReplayMissileSnap>();
+    for (let i = 0; i < b.missiles.length; i++) bmById.set(b.missiles[i].id, b.missiles[i]);
+
+    const missiles: ReplayMissileSnap[] = a.missiles.map((ma) => {
+      const mb = bmById.get(ma.id);
+      if (!mb) return ma;
+      return {
+        ...ma,
+        pos: {
+          x: ma.pos.x + (mb.pos.x - ma.pos.x) * t,
+          y: ma.pos.y + (mb.pos.y - ma.pos.y) * t,
+          z: ma.pos.z + (mb.pos.z - ma.pos.z) * t,
+        },
+        quat: quatSlerp(ma.quat, mb.quat, t),
+        spoofed: mb.spoofed || ma.spoofed,
+      };
+    });
+
+    const bpById = new Map<number, ReplayProjectileSnap>();
+    for (let i = 0; i < b.projectiles.length; i++) bpById.set(b.projectiles[i].id, b.projectiles[i]);
+
+    const projectiles: ReplayProjectileSnap[] = a.projectiles.map((pa) => {
+      const pb = bpById.get(pa.id);
+      if (!pb) {
+        return {
+          ...pa,
+          pos: {
+            x: pa.pos.x + pa.vel.x * span * t,
+            y: pa.pos.y + pa.vel.y * span * t,
+            z: pa.pos.z + pa.vel.z * span * t,
+          },
+        };
+      }
+      return {
+        ...pa,
+        pos: {
+          x: pa.pos.x + (pb.pos.x - pa.pos.x) * t,
+          y: pa.pos.y + (pb.pos.y - pa.pos.y) * t,
+          z: pa.pos.z + (pb.pos.z - pa.pos.z) * t,
+        },
       };
     });
 
@@ -185,12 +259,17 @@ export class ReplayRecorder {
         z: a.playerPos.z + (b.playerPos.z - a.playerPos.z) * t,
       },
       playerQuat: quatSlerp(a.playerQuat, b.playerQuat, t),
-      afterburner: a.afterburner,
+      afterburner: t >= 0.5 ? b.afterburner : a.afterburner,
       rollInput: a.rollInput + (b.rollInput - a.rollInput) * t,
       pitchInput: a.pitchInput + (b.pitchInput - a.pitchInput) * t,
+      yawInput: a.yawInput + (b.yawInput - a.yawInput) * t,
       throttle: a.throttle + (b.throttle - a.throttle) * t,
+      hullRatio: a.hullRatio + (b.hullRatio - a.hullRatio) * t,
+      shieldRatio: a.shieldRatio + (b.shieldRatio - a.shieldRatio) * t,
       enemies,
-      missiles: a.missiles,
+      missiles,
+      projectiles,
+      structures: t >= 0.5 ? b.structures : a.structures,
     };
   }
 

@@ -1,6 +1,6 @@
 {
-  "name": "ionstorm-he",
-  "version": "0.2.0",
+  "name": "ionstorm-air-combat",
+  "version": "0.3.0",
   "private": true,
   "scripts": {
     "dev": "next dev",
@@ -8,13 +8,13 @@
     "start": "next start",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
-    "test": "bun test src/game/simulation.test.ts",
-    "test:e2e": "echo 'Run Playwright smoke tests against http://localhost:3000 via tests/e2e/smoke.spec.ts'",
-    "verify": "bun run typecheck && bun run lint && bun test src/game/simulation.test.ts && bun run build"
+    "test": "tsx --test src/game/simulation.test.ts",
+    "test:e2e": "playwright test",
+    "verify": "bun run typecheck && bun run lint && bun run test && bun run build",
+    "clean": "next clean"
   },
   "dependencies": {
     "@types/three": "^0.187.0",
-    "autoprefixer": "^10.4.21",
     "clsx": "^2.1.1",
     "lucide-react": "^0.553.0",
     "next": "^15.4.9",
@@ -26,13 +26,16 @@
     "zustand": "^5.1.0"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.1",
     "@tailwindcss/postcss": "4.1.11",
     "@types/node": "^20",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "autoprefixer": "^10.7.1",
     "eslint": "9.39.1",
     "eslint-config-next": "16.0.8",
     "tailwindcss": "4.1.11",
+    "tsx": "^4.23.16",
     "typescript": "5.9.3"
   }
 }

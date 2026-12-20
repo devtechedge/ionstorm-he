@@ -238,9 +238,9 @@ export function FlightHud({
           HDG {String(hud.headingDeg).padStart(3, '0')}°
         </div>
 
-        {/* Compact Wingman Command Bar inside stack (zero overlap with boss/radio) */}
+        {/* Compact Wingman Command Bar inside stack on sm+ (zero overlap with boss/radio) */}
         {hud.hasWingman && onWingmanCommand && (
-          <div className="pointer-events-auto flex items-center gap-1">
+          <div className="pointer-events-auto hidden items-center gap-1 sm:flex">
             {WINGMAN_CMDS.map((cmd) => (
               <button
                 key={cmd.id}
@@ -288,7 +288,7 @@ export function FlightHud({
           </div>
         )}
         {hud.selectedTarget?.bossPhase && (
-          <div className="mt-1 w-64 rounded border border-rose-400/55 bg-[#120b1c]/85 p-1.5">
+          <div className="mt-1 mb-1 w-64 shrink-0 rounded border border-rose-400/55 bg-[#120b1c]/90 p-1.5">
             <div className="flex justify-between font-mono-hud text-[10px] font-semibold text-rose-200">
               <span>{hud.selectedTarget.callsign}</span>
               <span>PHASE {hud.selectedTarget.bossPhase} · {hud.selectedTarget.hpPct}%</span>
@@ -313,21 +313,45 @@ export function FlightHud({
           </div>
         )}
         {hud.killBanner && (
-          <div className="font-display text-sm font-bold tracking-wider text-amber-300 hud-text-shadow">
+          <div className="shrink-0 font-display text-sm font-bold tracking-wider text-amber-300 hud-text-shadow">
             {hud.killBanner}
           </div>
         )}
         {hud.radioMessage && (
-          <div className="hidden max-w-sm text-center font-body text-xs text-cyan-50 sm:block hud-text-shadow">
+          <div className="mt-0.5 hidden max-w-sm shrink-0 rounded bg-[#081221]/65 px-2.5 py-0.5 text-center font-body text-xs text-cyan-50 sm:block hud-text-shadow">
             {hud.radioMessage}
           </div>
         )}
         {hud.tutorialHint && (
-          <div className="hidden whitespace-nowrap rounded bg-[#081221]/85 px-3 py-0.5 font-body text-[11px] text-amber-200 sm:block hud-text-shadow">
+          <div className="mt-0.5 hidden shrink-0 whitespace-nowrap rounded bg-[#081221]/85 px-3 py-0.5 font-body text-[11px] text-amber-200 sm:block hud-text-shadow">
             {hud.tutorialHint}
           </div>
         )}
       </div>
+
+      {/* Narrow portrait wingman bar positioned cleanly below top objectives, radar & structure bar */}
+      {hud.hasWingman && onWingmanCommand && (
+        <div className="pointer-events-auto fixed inset-x-0 top-[196px] flex justify-center gap-1 sm:hidden">
+          {WINGMAN_CMDS.map((cmd) => (
+            <button
+              key={cmd.id}
+              type="button"
+              tabIndex={-1}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onWingmanCommand(cmd.id);
+              }}
+              className={`min-h-[28px] rounded border px-2.5 font-mono-hud text-[10px] font-semibold ${
+                hud.wingmanCommand === cmd.id
+                  ? 'border-cyan-300 bg-cyan-500/35 text-white'
+                  : 'border-slate-500/50 bg-[#081221]/85 text-cyan-200/90 active:bg-[#132642]'
+              }`}
+            >
+              {cmd.label}
+            </button>
+          ))}
+        </div>
+      )}
 
       {/* Top-Right: Utility Icon Controls */}
       <div className="pointer-events-auto fixed right-0 top-0 flex items-center gap-1.5 safe-pad">

@@ -15,8 +15,10 @@ import {
   applyDirectionalDamage,
   checkOrientedGateCrossing,
   getComponentWorldPosition,
+  intersectSegmentAABB,
   segmentPointDistanceSq,
   testSweptComponentHit,
+  testSweptComponentOBBHit,
 } from './collision';
 import {
   computeLeadPoint,
@@ -30,6 +32,7 @@ import {
 import {
   assignAttackTokens,
   createEnemyEntity,
+  ENEMY_SPECS,
   getComponentModifiers,
   selectManeuver,
   selectNextAIState,
@@ -47,7 +50,7 @@ import {
   REPLAY_RECORD_INTERVAL_SEC,
   ReplayRecorder,
 } from './replay';
-import { createSeededRng, MISSIONS } from './missions';
+import { createSeededRng, getMissionById, MISSIONS } from './missions';
 import { computeEffectiveStats, computeMedal, createDefaultProfile, migrateProfile } from './profile';
 import type {
   FlareEntity,
@@ -536,9 +539,14 @@ test('ReplayRecorder bounds frame memory, trims old events, and interpolates pos
       afterburner: false,
       rollInput: 0,
       pitchInput: 0,
+      yawInput: 0,
       throttle: 0.7,
+      hullRatio: 1,
+      shieldRatio: 1,
       enemies: [],
       missiles: [],
+      projectiles: [],
+      structures: [],
     }));
   }
   assert.equal(rec.getFrameCount(), REPLAY_MAX_FRAMES, 'Ring buffer must cap frames');
@@ -596,4 +604,234 @@ test('profile save migration handles legacy v1, replay->orbit camera rename, and
   const corrupt = migrateProfile('invalid');
   assert.equal(corrupt.schemaVersion, 2);
   assert.equal(corrupt.callsign, createDefaultProfile().callsign);
+});
+
+// ---------------------------------------------------------------------------
+// 8. OVERDRIVE III: Shared Enemy Aero, Faithful Replay, All Missions & OBB
+// ---------------------------------------------------------------------------
+
+test('enemy archetypes have distinct shared aerodynamic specs, closure/aspect math, and turn energy loss', () => {
+  const scout = createEnemyEntity('s1', 'VSP-1', 'scout', { x: 0, y: 600, z: -500 });
+  const boss = createEnemyEntity('b1', 'ARCHON-1', 'boss_archon', { x: 0, y: 600, z: -500 });
+  assert.ok(ENEMY_SPECS.scout.mass < ENEMY_SPECS.interceptor.mass, 'Scout should be lighter than interceptor');
+  assert.ok(ENEMY_SPECS.interceptor.mass < ENEMY_SPECS.boss_archon.mass, 'Boss must be dramatically heavier');
+  assert.ok(ENEMY_SPECS.scout.maxG > ENEMY_SPECS.lance.maxG, 'Scout should sustain higher G than lance');
+
+  // Hard turning against a lateral target should bleed airspeed / energy and compute closure/aspect
+  scout.speed = 165;
+  scout.velocity = { x: 0, y: 0, z: -165 };
+  const startSpeed = scout.speed;
+  const startEnergy = scout.energy;
+  for (let i = 0; i < 60; i++) {
+    stepEnemyAI(scout, { x: 350, y: 640, z: -500 }, { x: 0, y: 0, z: 0 }, [scout], 1 / 60, i / 60, {
+      targetHpRatio: 0.8,
+      airDensityMult: 1.0,
+    });
+  }
+  assert.ok(Number.isFinite(scout.closureRate), 'closureRate must be finite');
+  assert.ok(scout.aspectAngleDeg >= 0 && scout.aspectAngleDeg <= 180, 'aspectAngleDeg must stay within [0, 180]');
+  assert.ok(Math.abs(scout.sideslipDeg) < 90, 'sideslipDeg must stay bounded');
+  assert.ok(scout.energy !== startEnergy || scout.speed !== startSpeed, 'Aerodynamic step must evolve energy/speed');
+
+  // Boss reacts to thinner high-altitude air without NaN
+  stepEnemyAI(boss, { x: 0, y: 900, z: 0 }, { x: 0, y: 0, z: -100 }, [boss], 1 / 60, 0.5, {
+    targetHpRatio: 0.35,
+    airDensityMult: 0.72,
+  });
+  assert.ok(Number.isFinite(boss.speed) && Number.isFinite(boss.velocity.x));
+
+  // Real targetHpRatio informs retreat vs attack
+  const hurt = createEnemyEntity('h1', 'H-1', 'interceptor', { x: 0, y: 600, z: -400 });
+  hurt.hp = hurt.maxHp * 0.25;
+  hurt.stateTimer = 0;
+  hurt.hasAttackToken = true;
+  assert.equal(selectNextAIState(hurt, 400, 1.0), 'attack', 'Damaged craft can press a healthy target with token');
+  const wingman = createEnemyEntity('w2', 'VIPER-2', 'interceptor', { x: 0, y: 600, z: -400 }, 1.0, 0, true);
+  assert.equal(selectManeuver(wingman, 180, 0, 0, false, 'regroup'), 'formation');
+  assert.equal(selectManeuver(wingman, 450, 0, 0, false, 'attack_target'), 'lead_pursuit');
+  assert.equal(selectManeuver(wingman, 700, 0, 0, false, 'defend_objective'), 'bracket');
+  assert.equal(selectManeuver(wingman, 550, 0, 0, false, 'cover_me'), 'lead_pursuit');
+});
+
+test('faithful combat replay records and interpolates missiles, projectiles, destroyed boss components, and structures', () => {
+  const rec = new ReplayRecorder();
+  rec.recordEvent(0.0, 'missile_launch', 'MSL LAUNCH');
+  rec.recordEvent(0.1, 'hit', 'PORT GEN');
+  rec.recordEvent(0.2, 'kill', 'KESTREL-1');
+
+  rec.maybeRecordFrame(REPLAY_RECORD_INTERVAL_SEC + 0.001, () => ({
+    timeSec: 0.0,
+    playerPos: { x: 0, y: 600, z: 0 },
+    playerQuat: { x: 0, y: 0, z: 0, w: 1 },
+    afterburner: true,
+    rollInput: 0,
+    pitchInput: 0.2,
+    yawInput: 0.1,
+    throttle: 1.0,
+    hullRatio: 0.9,
+    shieldRatio: 0.7,
+    enemies: [
+      {
+        id: 'boss_1',
+        archetype: 'boss_archon',
+        isFriendly: false,
+        pos: { x: 0, y: 650, z: -500 },
+        quat: { x: 0, y: 0, z: 0, w: 1 },
+        hpRatio: 0.7,
+        shieldRatio: 0.5,
+        cloakActive: false,
+        bossPhase: 1,
+        destroyedComponentIds: [],
+        koTimer: 0,
+      },
+    ],
+    missiles: [{ id: 11, friendly: true, pos: { x: 0, y: 600, z: -100 }, quat: { x: 0, y: 0, z: 0, w: 1 }, spoofed: false }],
+    projectiles: [{ id: 21, kind: 'cannon', friendly: true, pos: { x: 0, y: 600, z: -150 }, vel: { x: 0, y: 0, z: -500 } }],
+    structures: [{ id: 'st_1', destroyed: false, hpRatio: 1.0 }],
+  }));
+
+  rec.maybeRecordFrame(REPLAY_RECORD_INTERVAL_SEC + 0.001, () => ({
+    timeSec: 0.2,
+    playerPos: { x: 40, y: 610, z: -60 },
+    playerQuat: { x: 0, y: 0, z: 0, w: 1 },
+    afterburner: false,
+    rollInput: 0.4,
+    pitchInput: 0,
+    yawInput: -0.1,
+    throttle: 0.8,
+    hullRatio: 0.8,
+    shieldRatio: 0.4,
+    enemies: [
+      {
+        id: 'boss_1',
+        archetype: 'boss_archon',
+        isFriendly: false,
+        pos: { x: 20, y: 650, z: -540 },
+        quat: { x: 0, y: 0, z: 0, w: 1 },
+        hpRatio: 0.4,
+        shieldRatio: 0.1,
+        cloakActive: false,
+        bossPhase: 2,
+        destroyedComponentIds: ['archon_gen_l'],
+        koTimer: 0,
+      },
+    ],
+    missiles: [{ id: 11, friendly: true, pos: { x: 10, y: 620, z: -300 }, quat: { x: 0, y: 0, z: 0, w: 1 }, spoofed: true }],
+    projectiles: [{ id: 21, kind: 'cannon', friendly: true, pos: { x: 0, y: 600, z: -250 }, vel: { x: 0, y: 0, z: -500 } }],
+    structures: [{ id: 'st_1', destroyed: true, hpRatio: 0 }],
+  }));
+
+  const mid = rec.sampleInterpolated(0.12);
+  assert.ok(mid, 'Interpolated frame should exist');
+  assert.equal(mid.missiles.length, 1);
+  assert.ok(mid.missiles[0].pos.z < -150 && mid.missiles[0].pos.z > -290, 'Missile position must interpolate smoothly');
+  assert.equal(mid.missiles[0].spoofed, true);
+  assert.ok(mid.projectiles[0].pos.z < -180 && mid.projectiles[0].pos.z > -240, 'Projectile position must interpolate');
+  assert.equal(mid.enemies[0].bossPhase, 2);
+  assert.deepEqual(mid.enemies[0].destroyedComponentIds, ['archon_gen_l']);
+  assert.equal(mid.structures[0].destroyed, true);
+  assert.equal(rec.getUiState().events.length, 3);
+});
+
+test('all four campaign missions enforce objective graphs, bossSpawned safety, and failure states', () => {
+  // Mission 1: Redline (gates + kills + extraction dependency)
+  const m1 = getMissionById('redline');
+  const o1: MissionRuntimeObjective[] = m1.objectives.map((o) => ({
+    ...o,
+    progress: 0,
+    completed: false,
+    failed: false,
+    unlocked: !o.dependsOn?.length,
+  }));
+  const r1Start = evaluateObjectiveGraph(o1, 0, 0, [], false, false, false);
+  assert.equal(r1Start.allPrimaryComplete, false);
+  assert.equal(o1.find((o) => o.kind === 'extract')?.unlocked, false, 'Extraction must remain locked before primaries');
+
+  // Mission 2: Cloudbreak (defend platform failure)
+  const m2 = getMissionById('cloudbreak');
+  const o2: MissionRuntimeObjective[] = m2.objectives.map((o) => ({
+    ...o,
+    progress: 0,
+    completed: false,
+    failed: false,
+    unlocked: !o.dependsOn?.length,
+  }));
+  const deadPlatform: StructureEntity = {
+    id: 'p_solis',
+    name: 'Solis Platform',
+    kind: 'platform',
+    position: { x: 0, y: 400, z: 0 },
+    normal: { x: 0, y: 0, z: 1 },
+    radius: 80,
+    hp: 0,
+    maxHp: 500,
+    friendly: true,
+    destroyed: true,
+    active: true,
+  };
+  const r2Fail = evaluateObjectiveGraph(o2, 0, 0, [deadPlatform], false, false, false);
+  assert.equal(r2Fail.anyPrimaryFailed, true, 'Destroying Solis platform must fail Cloudbreak');
+
+  // Mission 3: Ion Divide (unspawned harvester must NOT falsely complete destroy_structure)
+  const m3 = getMissionById('ion_divide');
+  const o3: MissionRuntimeObjective[] = m3.objectives.map((o) => ({
+    ...o,
+    progress: 0,
+    completed: false,
+    failed: false,
+    unlocked: !o.dependsOn?.length,
+  }));
+  const r3NoHarvester = evaluateObjectiveGraph(o3, 0, 10, [], false, false, false);
+  assert.equal(r3NoHarvester.allPrimaryComplete, false, 'Missing harvester structure must never auto-complete objective');
+
+  // Mission 4: Black Zenith (bossSpawned = false must NEVER falsely complete defeat_boss even if waves fired)
+  const m4 = getMissionById('black_zenith');
+  const o4: MissionRuntimeObjective[] = m4.objectives.map((o) => ({
+    ...o,
+    progress: 0,
+    completed: false,
+    failed: false,
+    unlocked: !o.dependsOn?.length,
+  }));
+  evaluateObjectiveGraph(o4, 0, 8, [], false, false, false);
+  const bossObj = o4.find((o) => o.kind === 'defeat_boss');
+  assert.equal(bossObj?.completed, false, 'Boss objective must NOT complete when bossSpawned is false');
+  evaluateObjectiveGraph(o4, 0, 8, [], true, false, false);
+  assert.equal(bossObj?.completed, true, 'Boss objective should complete once boss spawned and defeated');
+});
+
+test('quaternion-rotated OBB slab test faithfully checks component silhouettes', () => {
+  // Direct AABB slab check
+  assert.ok(
+    intersectSegmentAABB({ x: 0, y: 0, z: -20 }, { x: 0, y: 0, z: 20 }, { x: 0, y: 0, z: 0 }, { x: 5, y: 5, z: 5 }, 0) !== null
+  );
+  assert.equal(
+    intersectSegmentAABB({ x: 12, y: 0, z: -20 }, { x: 12, y: 0, z: 20 }, { x: 0, y: 0, z: 0 }, { x: 5, y: 5, z: 5 }, 0),
+    null
+  );
+
+  // Rotated Archon-IX component OBB check (miss outside rectangular wing housing, hit inside)
+  const boss = createEnemyEntity('b_obb', 'ARCHON-OBB', 'boss_archon', { x: 0, y: 600, z: -500 });
+  boss.quaternion = { x: 0, y: Math.sin(Math.PI / 4), z: 0, w: Math.cos(Math.PI / 4) };
+  const gen = boss.components.find((c) => c.halfExtents);
+  assert.ok(gen && gen.halfExtents, 'Boss generator must define OBB halfExtents');
+  const worldPos = getComponentWorldPosition(boss.position, boss.quaternion, gen.offset);
+  const hit = testSweptComponentOBBHit(
+    { x: worldPos.x, y: worldPos.y, z: worldPos.z + 30 },
+    { x: worldPos.x, y: worldPos.y, z: worldPos.z - 30 },
+    0.5,
+    boss.position,
+    boss.quaternion,
+    gen
+  );
+  assert.ok(hit !== null, 'Segment piercing rotated OBB center must register hit');
+  const miss = testSweptComponentOBBHit(
+    { x: worldPos.x, y: worldPos.y + (gen.halfExtents.y + 8), z: worldPos.z + 30 },
+    { x: worldPos.x, y: worldPos.y + (gen.halfExtents.y + 8), z: worldPos.z - 30 },
+    0.5,
+    boss.position,
+    boss.quaternion,
+    gen
+  );
+  assert.equal(miss, null, 'Segment clearing rotated OBB upper face must miss');
 });

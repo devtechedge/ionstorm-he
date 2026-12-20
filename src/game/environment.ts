@@ -238,7 +238,7 @@ function addMissionLandmarks(
     // Distant orbital lift spire framing the northern horizon
     const lift = createSpire(metalMat, cyanMat, -480, -2650, 3400, 18, 42);
     group.add(lift);
-    // Skyway relay anchor pylons lining the flight corridor
+    // Skyway relay anchor pylons & overhead corridor arches framing the dawn flight lane
     for (let i = 0; i < 4; i++) {
       const z = -220 - i * 420;
       const side = i % 2 === 0 ? -360 : 360;
@@ -254,12 +254,30 @@ function addMissionLandmarks(
       pylon.add(cross);
       pylon.position.set(side, 0, z);
       group.add(pylon);
+
+      // Angled skyway arch spanning over the approach lane for unmistakable dawn corridor scale
+      if (i % 2 === 0) {
+        const arch = new THREE.Mesh(
+          new THREE.TorusGeometry(390, 6.5, 6, 32, Math.PI),
+          new THREE.MeshBasicMaterial({ color: 0x3b638c, transparent: true, opacity: 0.45 })
+        );
+        arch.position.set(0, 420, z - 120);
+        group.add(arch);
+      }
     }
   } else if (missionId === 'cloudbreak') {
-    // Industrial mooring buoys & flanking relay trusses framing Solis Platform
+    // Industrial mooring buoys, tension cables & dark rain-curtain squall shafts framing Solis Platform
+    const rainMat = new THREE.MeshBasicMaterial({
+      color: 0x223854,
+      transparent: true,
+      opacity: 0.22,
+      side: THREE.DoubleSide,
+    });
     for (let i = 0; i < 6; i++) {
       const ang = (i / 6) * Math.PI * 2;
       const dist = 540 + (i % 2) * 140;
+      const bx = Math.cos(ang) * dist;
+      const bz = -650 + Math.sin(ang) * dist;
       const buoy = new THREE.Group();
       const tower = new THREE.Mesh(new THREE.CylinderGeometry(12, 26, 480, 6), metalMat);
       tower.position.y = 220;
@@ -269,14 +287,27 @@ function addMissionLandmarks(
       ring.position.y = 430;
       buoy.add(ring);
       animatedParts.push(ring);
-      buoy.position.set(Math.cos(ang) * dist, 0, -650 + Math.sin(ang) * dist);
+      buoy.position.set(bx, 0, bz);
       group.add(buoy);
+
+      // Vertical squall rain shaft curtain descending from storm anvil
+      const curtain = new THREE.Mesh(new THREE.CylinderGeometry(110, 145, 760, 8, 1, true), rainMat);
+      curtain.position.set(bx * 1.4, 340, -650 + Math.sin(ang) * dist * 1.4);
+      group.add(curtain);
     }
   } else if (missionId === 'ion_divide') {
-    // Ring of capacitor pylon arrays channeling arcs toward the Storm Harvester
+    // Ring of capacitor pylon arrays + overhead tri-spoke collector ring channeling arcs to the Storm Harvester
+    const haloRing = new THREE.Mesh(new THREE.TorusGeometry(640, 8, 8, 48), violetMat);
+    haloRing.rotation.x = Math.PI / 2;
+    haloRing.position.set(0, 740, -960);
+    group.add(haloRing);
+    animatedParts.push(haloRing);
+
     for (let i = 0; i < 6; i++) {
       const ang = (i / 6) * Math.PI * 2;
       const r = 640;
+      const tx = Math.cos(ang) * r;
+      const tz = -960 + Math.sin(ang) * r;
       const tower = new THREE.Group();
       const body = new THREE.Mesh(new THREE.CylinderGeometry(14, 34, 980, 8), metalMat);
       body.position.y = 480;
@@ -288,40 +319,69 @@ function addMissionLandmarks(
         tower.add(coil);
         animatedParts.push(coil);
       }
-      tower.position.set(Math.cos(ang) * r, 0, -960 + Math.sin(ang) * r);
+      tower.position.set(tx, 0, tz);
       group.add(tower);
+
+      // Angled energy conduit strut bridging outer collector ring directly to Harvester crown
+      if (i % 2 === 0) {
+        const start = new THREE.Vector3(tx, 740, tz);
+        const end = new THREE.Vector3(0, 610, -960);
+        const mid = start.clone().lerp(end, 0.5);
+        const len = start.distanceTo(end);
+        const strut = new THREE.Mesh(new THREE.BoxGeometry(7, 7, len), violetMat);
+        strut.position.copy(mid);
+        strut.lookAt(end);
+        group.add(strut);
+      }
     }
   } else if (missionId === 'black_zenith') {
-    // Colossal orbital lift buttresses, barrier pylons & suspended debris ring
+    // High-altitude faint starfield signaling the thin upper atmosphere
+    const starPositions = new Float32Array(220 * 3);
+    for (let i = 0; i < 220; i++) {
+      const theta = rng() * Math.PI * 2;
+      const phi = rng() * Math.PI * 0.42;
+      const rad = 4600;
+      starPositions[i * 3] = Math.sin(phi) * Math.cos(theta) * rad;
+      starPositions[i * 3 + 1] = 1000 + Math.cos(phi) * rad * 0.65;
+      starPositions[i * 3 + 2] = Math.sin(phi) * Math.sin(theta) * rad - 800;
+    }
+    const starGeo = new THREE.BufferGeometry();
+    starGeo.setAttribute('position', new THREE.BufferAttribute(starPositions, 3));
+    const stars = new THREE.Points(
+      starGeo,
+      new THREE.PointsMaterial({ color: 0xdbeafe, size: 14, transparent: true, opacity: 0.72, sizeAttenuation: true })
+    );
+    group.add(stars);
+
+    // Colossal orbital lift buttresses, barrier pylons, segmented upper ring & debris field
     const buttressCount = 4;
     for (let i = 0; i < buttressCount; i++) {
       const ang = (i / buttressCount) * Math.PI * 2 + Math.PI / 4;
-      const buttress = createSpire(
-        metalMat,
-        violetMat,
-        Math.cos(ang) * 780,
-        -1650 + Math.sin(ang) * 780,
-        2400,
-        14,
-        36
-      );
+      const bx = Math.cos(ang) * 780;
+      const bz = -1650 + Math.sin(ang) * 780;
+      const buttress = createSpire(metalMat, violetMat, bx, bz, 2400, 14, 36);
       group.add(buttress);
-      // Barrier gate ring spinning at upper deck
       const gateRing = new THREE.Mesh(new THREE.TorusGeometry(92, 5.5, 8, 24), violetMat);
-      gateRing.position.set(Math.cos(ang) * 780, 820, -1650 + Math.sin(ang) * 780);
+      gateRing.position.set(bx, 820, bz);
       gateRing.rotation.x = Math.PI / 2;
       group.add(gateRing);
       animatedParts.push(gateRing);
+
+      // Horizontal truss rib linking buttress to central orbital lift tether
+      const rib = new THREE.Mesh(new THREE.BoxGeometry(16, 12, 760), metalMat);
+      rib.position.set(bx * 0.5, 1180, -1650 + Math.sin(ang) * 390);
+      rib.lookAt(0, 1180, -1650);
+      group.add(rib);
     }
 
     // Floating industrial debris chunks around the orbital blockade arena
     const debrisGeo = new THREE.BoxGeometry(1, 1, 1);
-    const debrisMesh = new THREE.InstancedMesh(debrisGeo, metalMat, 36);
+    const debrisMesh = new THREE.InstancedMesh(debrisGeo, metalMat, 42);
     const m = new THREE.Matrix4();
     const q = new THREE.Quaternion();
     const p = new THREE.Vector3();
     const s = new THREE.Vector3();
-    for (let i = 0; i < 36; i++) {
+    for (let i = 0; i < 42; i++) {
       const a = rng() * Math.PI * 2;
       const rad = 520 + rng() * 980;
       p.set(Math.cos(a) * rad, 480 + rng() * 640, -1350 + Math.sin(a) * rad);

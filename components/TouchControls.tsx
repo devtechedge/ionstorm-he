@@ -34,6 +34,8 @@ export function TouchControls({
 
   const throttleRef = useRef<HTMLDivElement>(null);
   const throttlePointerId = useRef<number | null>(null);
+  const brakePointerId = useRef<number | null>(null);
+  const cannonPointerId = useRef<number | null>(null);
   const [throttlePct, setThrottlePct] = useState(68);
 
   useEffect(() => {
@@ -163,12 +165,26 @@ export function TouchControls({
         tabIndex={-1}
         onPointerDown={(e) => {
           e.preventDefault();
+          if (brakePointerId.current !== null) return;
           e.currentTarget.setPointerCapture(e.pointerId);
+          brakePointerId.current = e.pointerId;
           onBrakeChange(true);
         }}
-        onPointerUp={() => onBrakeChange(false)}
-        onPointerCancel={() => onBrakeChange(false)}
-        onLostPointerCapture={() => onBrakeChange(false)}
+        onPointerUp={(e) => {
+          if (brakePointerId.current !== e.pointerId) return;
+          brakePointerId.current = null;
+          onBrakeChange(false);
+        }}
+        onPointerCancel={(e) => {
+          if (brakePointerId.current !== e.pointerId) return;
+          brakePointerId.current = null;
+          onBrakeChange(false);
+        }}
+        onLostPointerCapture={(e) => {
+          if (brakePointerId.current !== e.pointerId) return;
+          brakePointerId.current = null;
+          onBrakeChange(false);
+        }}
         className="flex h-12 w-11 flex-col items-center justify-center rounded border border-amber-400/45 bg-[#12161f]/80 font-mono-hud text-[9px] font-semibold text-amber-200 active:bg-amber-500/40 touch-game"
       >
         <span>BRK</span>
@@ -287,12 +303,26 @@ export function TouchControls({
         tabIndex={-1}
         onPointerDown={(e) => {
           e.preventDefault();
+          if (cannonPointerId.current !== null) return;
           e.currentTarget.setPointerCapture(e.pointerId);
+          cannonPointerId.current = e.pointerId;
           onCannonChange(true);
         }}
-        onPointerUp={() => onCannonChange(false)}
-        onPointerCancel={() => onCannonChange(false)}
-        onLostPointerCapture={() => onCannonChange(false)}
+        onPointerUp={(e) => {
+          if (cannonPointerId.current !== e.pointerId) return;
+          cannonPointerId.current = null;
+          onCannonChange(false);
+        }}
+        onPointerCancel={(e) => {
+          if (cannonPointerId.current !== e.pointerId) return;
+          cannonPointerId.current = null;
+          onCannonChange(false);
+        }}
+        onLostPointerCapture={(e) => {
+          if (cannonPointerId.current !== e.pointerId) return;
+          cannonPointerId.current = null;
+          onCannonChange(false);
+        }}
         style={{ width: primarySize, height: primarySize }}
         className="flex flex-col items-center justify-center rounded-full border-2 border-cyan-300 bg-cyan-500/30 text-white active:bg-cyan-400/60"
       >
