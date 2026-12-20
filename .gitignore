@@ -1,6 +1,9 @@
 node_modules/
 .next/
+.vercel/
 coverage/
+playwright-report/
+*.tsbuildinfo
 .DS_Store
 *.log
 .env*
