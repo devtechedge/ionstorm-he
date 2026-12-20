@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from 'next';
 import localFont from 'next/font/local';
+import { SITE_NAME, SITE_URL } from '@/lib/site';
 import './globals.css';
 
 // Self-hosted variable fonts: the build never depends on fetching Google Fonts.
@@ -31,17 +32,18 @@ export const viewport: Viewport = {
   themeColor: '#081221',
   width: 'device-width',
   initialScale: 1,
-  maximumScale: 1,
-  userScalable: false,
   viewportFit: 'cover',
 };
 
 export const metadata: Metadata = {
-  metadataBase: new URL('https://ionstorm-air-combat-devtechedge1.vercel.app'),
-  title: 'IONSTORM: SKYFRONT',
+  metadataBase: new URL(SITE_URL),
+  title: SITE_NAME,
   description: 'High-speed first-person 3D fighter jet combat above the Veyra Expanse. Own the storm. Break the formation.',
   applicationName: 'IONSTORM: SKYFRONT',
   keywords: ['fighter jet game', 'browser game', 'three.js', 'webgl', 'pwa', 'space shooter'],
+  alternates: {
+    canonical: '/',
+  },
   appleWebApp: {
     capable: true,
     statusBarStyle: 'black-translucent',
@@ -55,12 +57,14 @@ export const metadata: Metadata = {
     title: 'IONSTORM: SKYFRONT',
     description: 'High-speed first-person 3D fighter jet combat above the Veyra Expanse. Own the storm. Break the formation.',
     type: 'website',
+    url: '/',
     siteName: 'IONSTORM: SKYFRONT',
     images: [
       {
         url: '/social-preview.png',
         width: 1280,
         height: 640,
+        type: 'image/png',
         alt: 'IONSTORM: SKYFRONT title screen over the Veyra Expanse',
       },
     ],
