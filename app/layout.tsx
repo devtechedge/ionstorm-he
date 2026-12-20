@@ -1,24 +1,28 @@
 import type { Metadata, Viewport } from 'next';
-import { JetBrains_Mono, Manrope, Oxanium } from 'next/font/google';
+import localFont from 'next/font/local';
 import './globals.css';
 
-const oxanium = Oxanium({
-  subsets: ['latin'],
-  weight: ['400', '600', '700'],
+// Self-hosted variable fonts: the build never depends on fetching Google Fonts.
+const oxanium = localFont({
+  src: './fonts/oxanium.woff2',
+  weight: '400 700',
+  style: 'normal',
   variable: '--font-oxanium',
   display: 'swap',
 });
 
-const manrope = Manrope({
-  subsets: ['latin'],
-  weight: ['400', '500', '600', '700'],
+const manrope = localFont({
+  src: './fonts/manrope.woff2',
+  weight: '400 700',
+  style: 'normal',
   variable: '--font-manrope',
   display: 'swap',
 });
 
-const jetbrainsMono = JetBrains_Mono({
-  subsets: ['latin'],
-  weight: ['400', '600', '700'],
+const jetbrainsMono = localFont({
+  src: './fonts/jetbrains-mono.woff2',
+  weight: '400 700',
+  style: 'normal',
   variable: '--font-jetbrains-mono',
   display: 'swap',
 });
