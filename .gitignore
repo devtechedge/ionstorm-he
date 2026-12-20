@@ -3,6 +3,9 @@ node_modules/
 .vercel/
 coverage/
 playwright-report/
+test-results/
+blob-report/
+playwright/.cache/
 *.tsbuildinfo
 .DS_Store
 *.log
