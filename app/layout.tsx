@@ -37,8 +37,11 @@ export const viewport: Viewport = {
 };
 
 export const metadata: Metadata = {
+  metadataBase: new URL('https://ionstorm-air-combat-devtechedge1.vercel.app'),
   title: 'IONSTORM: SKYFRONT',
   description: 'High-speed first-person 3D fighter jet combat above the Veyra Expanse. Own the storm. Break the formation.',
+  applicationName: 'IONSTORM: SKYFRONT',
+  keywords: ['fighter jet game', 'browser game', 'three.js', 'webgl', 'pwa', 'space shooter'],
   appleWebApp: {
     capable: true,
     statusBarStyle: 'black-translucent',
@@ -52,11 +55,21 @@ export const metadata: Metadata = {
     title: 'IONSTORM: SKYFRONT',
     description: 'High-speed first-person 3D fighter jet combat above the Veyra Expanse. Own the storm. Break the formation.',
     type: 'website',
+    siteName: 'IONSTORM: SKYFRONT',
+    images: [
+      {
+        url: '/social-preview.png',
+        width: 1280,
+        height: 640,
+        alt: 'IONSTORM: SKYFRONT title screen over the Veyra Expanse',
+      },
+    ],
   },
   twitter: {
     card: 'summary_large_image',
     title: 'IONSTORM: SKYFRONT',
     description: 'High-speed first-person 3D fighter jet combat above the Veyra Expanse.',
+    images: ['/social-preview.png'],
   },
 };
 
