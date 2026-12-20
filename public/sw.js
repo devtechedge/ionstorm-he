@@ -1,9 +1,9 @@
-const CACHE_NAME = 'ionstorm-skyfront-v1';
-const STATIC_ASSETS = ['/', '/icon.svg', '/pwa-192x192.png', '/pwa-512x512.png'];
+const CACHE_NAME = 'ionstorm-skyfront-v2';
+const APP_SHELL = ['/', '/icon.svg', '/pwa-192x192.png', '/pwa-512x512.png'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(STATIC_ASSETS)).catch(() => undefined)
+    caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL)).catch(() => undefined)
   );
   self.skipWaiting();
 });
@@ -11,28 +11,55 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys().then((keys) =>
-      Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
+      Promise.all(keys.filter((key) => key !== CACHE_NAME).map((key) => caches.delete(key)))
     )
   );
   self.clients.claim();
 });
 
-self.addEventListener('fetch', (event) => {
-  const req = event.request;
-  if (req.method !== 'GET' || !req.url.startsWith(self.location.origin)) return;
+function isHashedAsset(request) {
+  const dest = request.destination;
+  return dest === 'script' || dest === 'style' || dest === 'image' || dest === 'font';
+}
 
-  event.respondWith(
-    caches.match(req).then((cached) => {
-      if (cached) return cached;
-      return fetch(req)
-        .then((res) => {
-          if (res.ok && (req.destination === 'script' || req.destination === 'style' || req.destination === 'image')) {
-            const copy = res.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(req, copy)).catch(() => undefined);
+self.addEventListener('fetch', (event) => {
+  const request = event.request;
+  if (request.method !== 'GET') return;
+
+  const url = new URL(request.url);
+  if (url.origin !== self.location.origin) return;
+
+  // Navigations and HTML: network first, so a new deploy is picked up on the next load.
+  if (request.mode === 'navigate' || request.destination === 'document') {
+    event.respondWith(
+      fetch(request)
+        .then((response) => {
+          if (response.ok) {
+            const copy = response.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put('/', copy)).catch(() => undefined);
           }
-          return res;
+          return response;
         })
-        .catch(() => caches.match('/'));
-    })
-  );
+        .catch(() => caches.match('/'))
+    );
+    return;
+  }
+
+  // Static assets: stale-while-revalidate. Hashed Next.js chunks never change under one URL.
+  if (isHashedAsset(request)) {
+    event.respondWith(
+      caches.match(request).then((cached) => {
+        const network = fetch(request)
+          .then((response) => {
+            if (response.ok) {
+              const copy = response.clone();
+              caches.open(CACHE_NAME).then((cache) => cache.put(request, copy)).catch(() => undefined);
+            }
+            return response;
+          })
+          .catch(() => cached);
+        return cached || network;
+      })
+    );
+  }
 });
