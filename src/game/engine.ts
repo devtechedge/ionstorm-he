@@ -1517,7 +1517,7 @@ export class IonstormEngine {
           if (mesh) mesh.visible = false;
         } else if (cross.wrongDirection && this.wrongDirWarnCooldown <= 0) {
           this.wrongDirWarnCooldown = 2.5;
-          this.radioMessage = `Reverse transit on ${st.name} — approach from south!`;
+          this.radioMessage = `Reverse transit on ${st.name} - approach from south!`;
           this.radioTimer = 2.8;
         }
       }
@@ -1751,9 +1751,9 @@ export class IonstormEngine {
         this.score += 450;
         this.radioMessage =
           comp.effect === 'shield_regen'
-            ? `${comp.label} destroyed — shield regen crippled!`
+            ? `${comp.label} destroyed - shield regen crippled!`
             : comp.effect === 'fire_rate'
-              ? `${comp.label} destroyed — weapon cadence reduced!`
+              ? `${comp.label} destroyed - weapon cadence reduced!`
               : `${comp.label} disabled!`;
         this.radioTimer = 3.4;
         this.spawnBurst(worldComp, 26, 0xf43f5e, 165, 3.4);
@@ -2432,9 +2432,9 @@ export class IonstormEngine {
       } else if (this.kills === 0) {
         tutorialHint = 'Lead the reticle on target and fire Cannon [Space]';
       } else if (this.weapons.lockStatus === 'locked') {
-        tutorialHint = 'Lock acquired — launch Missile [E]';
+        tutorialHint = 'Lock acquired - launch Missile [E]';
       } else if (incomingMissileWarning) {
-        tutorialHint = 'Incoming missile — deploy Flares [F]';
+        tutorialHint = 'Incoming missile - deploy Flares [F]';
       }
     }
 

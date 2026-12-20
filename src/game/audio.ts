@@ -1,6 +1,6 @@
 /**
  * Procedural Web Audio synthesizer for IONSTORM: SKYFRONT.
- * Zero external audio files — every sound is synthesized live.
+ * Zero external audio files - every sound is synthesized live.
  */
 export class SoundEngine {
   private ctx: AudioContext | null = null;

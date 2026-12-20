@@ -399,7 +399,7 @@ export function IonstormApp() {
       {/* PAUSE MODAL */}
       {gameState === 'paused' && !menuOpen && (
         <PauseModal
-          missionTitle={`${activeMission.code} — ${activeMission.title}`}
+          missionTitle={`${activeMission.code} - ${activeMission.title}`}
           onResume={handlePauseToggle}
           onRestart={() => launchMission(selectedMissionId)}
           onOpenSettings={() => setMenuTab('settings')}

@@ -379,7 +379,7 @@ export function stepMissileGuidance(
       const losDir = vecNormalize(relPos);
       const inCone = vecDot(fwd, losDir) >= missile.seekerFovCos;
       if (!inCone) {
-        // Seeker gimbal limit exceeded — target evaded!
+        // Seeker gimbal limit exceeded - target evaded!
         missile.targetId = null;
         missile.missed = true;
         missile.prevLosDir = null;

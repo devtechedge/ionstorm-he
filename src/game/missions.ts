@@ -85,7 +85,7 @@ export const MISSIONS: MissionDef[] = [
         triggerValue: 1,
         triggerObjectiveId: 'gates',
         delaySec: 2.0,
-        announcement: 'Calibration complete! Pursuit element entering corridor — watch the Lance flanker.',
+        announcement: 'Calibration complete! Pursuit element entering corridor - watch the Lance flanker.',
         enemies: [
           { archetype: 'interceptor', count: 2, spreadRadius: 320, altitudeOffset: 60, distanceAhead: 860, callsignPrefix: 'KST' },
           { archetype: 'lance', count: 1, spreadRadius: 120, altitudeOffset: 110, distanceAhead: 980, callsignPrefix: 'HLB' },
@@ -234,7 +234,7 @@ export const MISSIONS: MissionDef[] = [
         id: 'id_w1',
         trigger: 'start',
         triggerValue: 0,
-        announcement: 'Viper-2 on your wing — issue tactical orders anytime. Phantom contacts ahead.',
+        announcement: 'Viper-2 on your wing - issue tactical orders anytime. Phantom contacts ahead.',
         enemies: [
           { archetype: 'interceptor', count: 1, spreadRadius: 160, altitudeOffset: 20, distanceAhead: -120, callsignPrefix: 'VPR', isFriendly: true },
           { archetype: 'shielded', count: 2, spreadRadius: 340, altitudeOffset: 60, distanceAhead: 840, callsignPrefix: 'AEG' },
@@ -259,7 +259,7 @@ export const MISSIONS: MissionDef[] = [
         triggerValue: 1,
         triggerObjectiveId: 'destroy_harvester',
         delaySec: 1.5,
-        announcement: 'Spire collapsed! Bastion Guardian counter-attacking — finish the escorts.',
+        announcement: 'Spire collapsed! Bastion Guardian counter-attacking - finish the escorts.',
         enemies: [
           { archetype: 'guardian', count: 1, spreadRadius: 60, altitudeOffset: 120, distanceAhead: 1020, callsignPrefix: 'BST', isObjectiveTarget: true },
           { archetype: 'interceptor', count: 2, spreadRadius: 360, altitudeOffset: 40, distanceAhead: 880, callsignPrefix: 'KST' },

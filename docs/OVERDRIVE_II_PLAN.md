@@ -1,4 +1,4 @@
-# IONSTORM: SKYFRONT — OVERDRIVE II Engineering Plan
+# IONSTORM: SKYFRONT - OVERDRIVE II Engineering Plan
 
 ## 1. Repository Audit Summary
 
@@ -45,10 +45,10 @@ src/game/
 
 ## 3. Priority Sequence & Acceptance Criteria
 
-1. **Aerodynamic Flight & Collision** — Force-based lift/drag/gravity/thrust integration with air-density variation, stall onset/recovery, G-induced drag/energy bleed, overspeed buffet, and rotated component + oriented gate-crossing collision helpers. Verified via deterministic unit tests.
-2. **Tactical AI & Wingman** — Archetype-differentiated aerodynamic enemy flight, BFM maneuvers (lead/pure/lag pursuit, high/low yo-yo, break turn, scissors, bracket, disengage, missile evade), sensor memory/track quality, and 5 player wingman orders (`attack_target`, `cover_me`, `engage_nearest`, `regroup`, `defend_objective`).
-3. **Weapons & Damage** — Proportional Navigation missiles, seeded flare spoofing probability, directional RWR warning bearings, cannon spread, and observable Archon-IX generator destruction effects (reduced shield regen, fire rate, phase escalation).
-4. **Mission Director & Distinct Environments** — Working `start`/`time`/`kills`/`objective` triggers with `delaySec`, oriented gate crossings, unique procedural landmarks per operation, and interactive weather (turbulence, wind shear, cloud visibility, telegraphed lightning, ion interference).
-5. **Visual, Cockpit & Live MFD Upgrade** — Sculpted VX-9 Wraith geometry, nav lights, detailed cockpit & animated stick/throttle, live updating radar/horizon/systems MFDs, contrails, debris, and zero console/shader errors.
-6. **Mobile Controls, Portrait Guard & Replay** — Clean `touch-action` scoping, rotate-to-landscape prompt during portrait combat, airbrake + opacity + iOS gyro permission flow, wingman tactical chips, and a true ring-buffer replay system with scrub bar, speed control, camera switching, and event markers.
-7. **Tooling, CI, Tests & Docs** — Renamed package `ionstorm-air-combat`, full npm scripts, GitHub Actions CI, MIT `LICENSE`, expanded unit tests, Playwright E2E smoke tests, and multi-viewport visual verification (1920×1080, 1440×900, 844×390, 390×844, 360×800).
+1. **Aerodynamic Flight & Collision** - Force-based lift/drag/gravity/thrust integration with air-density variation, stall onset/recovery, G-induced drag/energy bleed, overspeed buffet, and rotated component + oriented gate-crossing collision helpers. Verified via deterministic unit tests.
+2. **Tactical AI & Wingman** - Archetype-differentiated aerodynamic enemy flight, BFM maneuvers (lead/pure/lag pursuit, high/low yo-yo, break turn, scissors, bracket, disengage, missile evade), sensor memory/track quality, and 5 player wingman orders (`attack_target`, `cover_me`, `engage_nearest`, `regroup`, `defend_objective`).
+3. **Weapons & Damage** - Proportional Navigation missiles, seeded flare spoofing probability, directional RWR warning bearings, cannon spread, and observable Archon-IX generator destruction effects (reduced shield regen, fire rate, phase escalation).
+4. **Mission Director & Distinct Environments** - Working `start`/`time`/`kills`/`objective` triggers with `delaySec`, oriented gate crossings, unique procedural landmarks per operation, and interactive weather (turbulence, wind shear, cloud visibility, telegraphed lightning, ion interference).
+5. **Visual, Cockpit & Live MFD Upgrade** - Sculpted VX-9 Wraith geometry, nav lights, detailed cockpit & animated stick/throttle, live updating radar/horizon/systems MFDs, contrails, debris, and zero console/shader errors.
+6. **Mobile Controls, Portrait Guard & Replay** - Clean `touch-action` scoping, rotate-to-landscape prompt during portrait combat, airbrake + opacity + iOS gyro permission flow, wingman tactical chips, and a true ring-buffer replay system with scrub bar, speed control, camera switching, and event markers.
+7. **Tooling, CI, Tests & Docs** - Renamed package `ionstorm-air-combat`, full npm scripts, GitHub Actions CI, MIT `LICENSE`, expanded unit tests, Playwright E2E smoke tests, and multi-viewport visual verification (1920×1080, 1440×900, 844×390, 390×844, 360×800).
