@@ -97,7 +97,7 @@ export function MenuDrawers({
         </div>
 
         {/* Content body */}
-        <div className="flex-1 overflow-y-auto p-4 sm:p-6 touch-scroll">
+        <div className="flex-1 overflow-y-auto p-4 sm:p-6 touch-scroll" data-testid="menu-content">
           {activeTab === 'operations' && (
             <div className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">

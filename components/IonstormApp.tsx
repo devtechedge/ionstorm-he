@@ -16,6 +16,7 @@ import type { CameraMode, MissionId } from '@/src/game/types';
 export function IonstormApp() {
   const mountRef = useRef<HTMLDivElement>(null);
   const engineRef = useRef<IonstormEngine | null>(null);
+  const replayReturnModeRef = useRef<'paused' | 'gameover'>('gameover');
 
   const gameState = useGameStore((s) => s.gameState);
   const menuTab = useGameStore((s) => s.menuTab);
@@ -144,16 +145,18 @@ export function IonstormApp() {
 
     // Support ?autostart=1 to jump directly into cockpit flight
     const params = new URLSearchParams(window.location.search);
+    let autoStartTimer: number | null = null;
     if (params.get('autostart') === '1') {
       const mParam = params.get('mission') as MissionId | null;
       const startId: MissionId =
         mParam && ['redline', 'cloudbreak', 'ion_divide', 'black_zenith'].includes(mParam)
           ? mParam
           : 'redline';
-      setTimeout(() => launchMission(startId), 60);
+      autoStartTimer = window.setTimeout(() => launchMission(startId), 60);
     }
 
     return () => {
+      if (autoStartTimer !== null) window.clearTimeout(autoStartTimer);
       engine.dispose();
       engineRef.current = null;
     };
@@ -390,8 +393,9 @@ export function IonstormApp() {
           onSetSpeed={(speed) => engineRef.current?.setReplaySpeed(speed)}
           onSetCamera={(cam) => engineRef.current?.setReplayCamera(cam)}
           onExit={() => {
-            engineRef.current?.stopReplay('gameover');
-            setGameState('gameover');
+            const ret = replayReturnModeRef.current;
+            engineRef.current?.stopReplay(ret);
+            setGameState(ret);
           }}
         />
       )}
@@ -403,6 +407,16 @@ export function IonstormApp() {
           onResume={handlePauseToggle}
           onRestart={() => launchMission(selectedMissionId)}
           onOpenSettings={() => setMenuTab('settings')}
+          onWatchReplay={
+            hud?.replayAvailable
+              ? () => {
+                  replayReturnModeRef.current = 'paused';
+                  if (engineRef.current?.startReplay()) {
+                    setGameState('replay');
+                  }
+                }
+              : undefined
+          }
           onQuitToTitle={handleReturnToTitle}
         />
       )}
@@ -414,6 +428,7 @@ export function IonstormApp() {
           onRetry={() => launchMission(debrief.missionId)}
           onNextMission={(id) => launchMission(id)}
           onWatchReplay={() => {
+            replayReturnModeRef.current = 'gameover';
             if (engineRef.current?.startReplay()) {
               setGameState('replay');
             }

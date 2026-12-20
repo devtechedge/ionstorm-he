@@ -1,4 +1,4 @@
-import { clamp, rotateVecByQuat, vecDot, vecNormalize } from './flight';
+import { clamp, inverseRotateVecByQuat, rotateVecByQuat, vecDot, vecNormalize } from './flight';
 import type { EnemyComponent, EnemyEntity, Quat, StructureEntity, Vec3 } from './types';
 
 /**
@@ -36,9 +36,105 @@ export function getComponentWorldPosition(entityPos: Vec3, entityQuat: Quat, off
 }
 
 /**
+ * Slab-intersection test for a swept segment [localA, localB] against an axis-aligned box
+ * centered at `center` with half-sizes `halfExtents` expanded by `radius` (Minkowski sum).
+ * Returns normalized hit fraction t in [0, 1], or null if no intersection.
+ */
+export function intersectSegmentAABB(
+  localA: Vec3,
+  localB: Vec3,
+  center: Vec3,
+  halfExtents: Vec3,
+  radius = 0
+): number | null {
+  const dx = localB.x - localA.x;
+  const dy = localB.y - localA.y;
+  const dz = localB.z - localA.z;
+
+  const minX = center.x - halfExtents.x - radius;
+  const maxX = center.x + halfExtents.x + radius;
+  const minY = center.y - halfExtents.y - radius;
+  const maxY = center.y + halfExtents.y + radius;
+  const minZ = center.z - halfExtents.z - radius;
+  const maxZ = center.z + halfExtents.z + radius;
+
+  let tMin = 0;
+  let tMax = 1;
+
+  const axes: Array<[number, number, number, number]> = [
+    [localA.x, dx, minX, maxX],
+    [localA.y, dy, minY, maxY],
+    [localA.z, dz, minZ, maxZ],
+  ];
+
+  for (let i = 0; i < 3; i++) {
+    const [origin, dir, bMin, bMax] = axes[i];
+    if (Math.abs(dir) < 1e-8) {
+      if (origin < bMin || origin > bMax) return null;
+      continue;
+    }
+    let t1 = (bMin - origin) / dir;
+    let t2 = (bMax - origin) / dir;
+    if (t1 > t2) {
+      const tmp = t1;
+      t1 = t2;
+      t2 = tmp;
+    }
+    if (t1 > tMin) tMin = t1;
+    if (t2 < tMax) tMax = t2;
+    if (tMin > tMax) return null;
+  }
+
+  return tMin >= 0 && tMin <= 1 ? tMin : null;
+}
+
+/**
+ * Tests a swept projectile segment [prevPos, nextPos] against an enemy component's
+ * quaternion-rotated Oriented Bounding Box (when `halfExtents` is present) or sphere.
+ * Returns normalized segment hit fraction t in [0, 1], or null if missed.
+ */
+export function testSweptComponentOBBHit(
+  prevPos: Vec3,
+  nextPos: Vec3,
+  projRadius: number,
+  enemyPos: Vec3,
+  enemyQuat: Quat,
+  comp: EnemyComponent
+): number | null {
+  if (comp.halfExtents) {
+    // Transform segment endpoints into the enemy's local body frame so the component box rotates with the craft
+    const localA = inverseRotateVecByQuat(
+      { x: prevPos.x - enemyPos.x, y: prevPos.y - enemyPos.y, z: prevPos.z - enemyPos.z },
+      enemyQuat
+    );
+    const localB = inverseRotateVecByQuat(
+      { x: nextPos.x - enemyPos.x, y: nextPos.y - enemyPos.y, z: nextPos.z - enemyPos.z },
+      enemyQuat
+    );
+    return intersectSegmentAABB(localA, localB, comp.offset, comp.halfExtents, projRadius);
+  }
+
+  const worldPos = getComponentWorldPosition(enemyPos, enemyQuat, comp.offset);
+  const hitR = comp.hitboxRadius + projRadius;
+  const dSq = segmentPointDistanceSq(prevPos, nextPos, worldPos);
+  if (dSq > hitR * hitR) return null;
+  const segLen = Math.hypot(nextPos.x - prevPos.x, nextPos.y - prevPos.y, nextPos.z - prevPos.z);
+  if (segLen < 1e-6) return 0;
+  const t = clamp(
+    ((worldPos.x - prevPos.x) * (nextPos.x - prevPos.x) +
+      (worldPos.y - prevPos.y) * (nextPos.y - prevPos.y) +
+      (worldPos.z - prevPos.z) * (nextPos.z - prevPos.z)) /
+      (segLen * segLen),
+    0,
+    1
+  );
+  return t;
+}
+
+/**
  * Tests a swept projectile segment [prevPos, nextPos] against all live components
- * of an enemy craft (properly rotated in world space).
- * Returns the struck component if hit, or null.
+ * of an enemy craft (quaternion-rotated OBB with spherical fallback).
+ * Returns the earliest struck component along the segment, or null.
  */
 export function testSweptComponentHit(
   prevPos: Vec3,
@@ -46,28 +142,33 @@ export function testSweptComponentHit(
   projRadius: number,
   enemy: EnemyEntity
 ): EnemyComponent | null {
-  let closest: EnemyComponent | null = null;
-  let closestDistSq = Infinity;
+  let earliest: EnemyComponent | null = null;
+  let earliestT = Infinity;
 
   for (let i = 0; i < enemy.components.length; i++) {
     const comp = enemy.components[i];
     if (comp.destroyed) continue;
-    const worldPos = getComponentWorldPosition(enemy.position, enemy.quaternion, comp.offset);
-    const hitR = comp.hitboxRadius + projRadius;
-    const dSq = segmentPointDistanceSq(prevPos, nextPos, worldPos);
-    if (dSq <= hitR * hitR && dSq < closestDistSq) {
-      closestDistSq = dSq;
-      closest = comp;
+    const t = testSweptComponentOBBHit(
+      prevPos,
+      nextPos,
+      projRadius,
+      enemy.position,
+      enemy.quaternion,
+      comp
+    );
+    if (t !== null && t < earliestT) {
+      earliestT = t;
+      earliest = comp;
     }
   }
-  return closest;
+  return earliest;
 }
 
 /**
  * Oriented plane-crossing test for relay rings and extraction gates.
  * Verifies:
  *  1) Segment [prevPos, nextPos] crosses the gate plane.
- *  2) Crossing occurs in the valid forward direction (along -normal or +normal matching gate orientation).
+ *  2) Crossing occurs in the valid forward direction (along -normal matching gate orientation).
  *  3) Intersection point lies inside the gate's circular aperture (+ forgiving clearance).
  */
 export function checkOrientedGateCrossing(
@@ -94,7 +195,6 @@ export function checkOrientedGateCrossing(
     n
   );
 
-  // Check if segment straddles the plane (prev on entry side +, next on exit side -)
   const straddlesForward = dPrev >= 0 && dNext < 0;
   const straddlesReverse = dPrev <= 0 && dNext > 0;
 

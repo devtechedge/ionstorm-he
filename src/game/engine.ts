@@ -158,10 +158,19 @@ export class IonstormEngine {
   private projInstanced!: THREE.InstancedMesh;
   private missileGroup = new THREE.Group();
   private flareGroup = new THREE.Group();
+  private replayMissileGroup = new THREE.Group();
+  private replayEnemyGroup = new THREE.Group();
   private particleInstanced!: THREE.InstancedMesh;
 
+  private missileGeo = new THREE.CylinderGeometry(0.45, 0.55, 5.2, 6).rotateX(Math.PI / 2);
+  private missileFriendlyMat = new THREE.MeshBasicMaterial({ color: 0x22d3ee });
+  private missileEnemyMat = new THREE.MeshBasicMaterial({ color: 0xf43f5e });
+
   private enemyRigs = new Map<string, EnemyMeshRig>();
+  private replayEnemyRigs = new Map<string, EnemyMeshRig>();
+  private enemyComponentIds = new Map<string, string[]>();
   private missileMeshes = new Map<number, THREE.Mesh>();
+  private replayMissileMeshes = new Map<number, THREE.Mesh>();
   private flareMeshes = new Map<number, THREE.Mesh>();
   private structureMeshes = new Map<string, THREE.Group>();
   private hazardMeshes = new Map<string, THREE.Group>();
@@ -224,6 +233,7 @@ export class IonstormEngine {
   private nextParticleIndex = 0;
 
   private selectedTargetId: string | null = null;
+  private bossSpawned = false;
   private director: DirectorState = createDirectorState();
   private replay = new ReplayRecorder();
   private replayUiTimer = 0;
@@ -434,10 +444,14 @@ export class IonstormEngine {
           void main() {
             vec3 dir = normalize(vWorldPos);
             float h = clamp(dir.y, -0.25, 1.0);
-            vec3 col = mix(uHorizon, uMid, smoothstep(-0.02, 0.28, h));
-            col = mix(col, uZenith, smoothstep(0.24, 0.85, h));
+            vec3 col = mix(uHorizon, uMid, smoothstep(-0.04, 0.24, h));
+            col = mix(col, uZenith, smoothstep(0.2, 0.84, h));
+            // Subtle warm atmospheric haze band right along the horizon seam
+            float band = exp(-pow((h - 0.015) * 9.0, 2.0));
+            col = mix(col, mix(uHorizon, uSunColor, 0.28), band * 0.42);
+            // Mie forward scatter halo + crisp solar disk
             float sunDot = max(dot(dir, normalize(uSunDir)), 0.0);
-            col += uSunColor * (pow(sunDot, 18.0) * 0.35 + pow(sunDot, 180.0) * 1.4);
+            col += uSunColor * (pow(sunDot, 8.0) * 0.22 + pow(sunDot, 36.0) * 0.38 + pow(sunDot, 220.0) * 1.65);
             gl_FragColor = vec4(col, 1.0);
           }
         `,
@@ -470,6 +484,10 @@ export class IonstormEngine {
       this.scene.add(this.lightningGroup);
       this.scene.add(this.missileGroup);
       this.scene.add(this.flareGroup);
+      this.replayEnemyGroup.visible = false;
+      this.replayMissileGroup.visible = false;
+      this.scene.add(this.replayEnemyGroup);
+      this.scene.add(this.replayMissileGroup);
 
       // Instanced projectile tracers
       const projGeo = new THREE.BoxGeometry(0.55, 0.55, 16);
@@ -563,6 +581,7 @@ export class IonstormEngine {
     this.loadMissionWorld(mission, false);
     this.mode = 'playing';
     this.input.clearAll();
+    this.updateVisuals(0.016, 1);
     this.emitHud();
   }
 
@@ -572,14 +591,23 @@ export class IonstormEngine {
     this.loadMissionWorld(mission, true);
   }
 
+  private clearReplayMeshes(): void {
+    this.replayEnemyRigs.forEach((rig) => this.replayEnemyGroup.remove(rig.root));
+    this.replayEnemyRigs.clear();
+    this.replayMissileMeshes.forEach((m) => this.replayMissileGroup.remove(m));
+    this.replayMissileMeshes.clear();
+  }
+
   private clearDynamicMeshes(): void {
     if (this.envBuilt) {
       this.scene.remove(this.envBuilt.group);
       this.envBuilt.dispose();
       this.envBuilt = null;
     }
+    this.clearReplayMeshes();
     this.enemyRigs.forEach((rig) => this.enemyGroup.remove(rig.root));
     this.enemyRigs.clear();
+    this.enemyComponentIds.clear();
     this.structureMeshes.forEach((m) => this.structureGroup.remove(m));
     this.structureMeshes.clear();
     this.hazardMeshes.forEach((m) => this.structureGroup.remove(m));
@@ -590,7 +618,10 @@ export class IonstormEngine {
     this.missileMeshes.clear();
     this.flareMeshes.forEach((m) => this.flareGroup.remove(m));
     this.flareMeshes.clear();
-    this.lightningBolts.forEach((b) => this.lightningGroup.remove(b.line));
+    this.lightningBolts.forEach((b) => {
+      b.line.geometry.dispose();
+      this.lightningGroup.remove(b.line);
+    });
     this.lightningBolts = [];
   }
 
@@ -623,6 +654,12 @@ export class IonstormEngine {
 
     this.enemies = [];
     this.selectedTargetId = null;
+    this.bossSpawned = false;
+    this.enemyGroup.visible = true;
+    this.missileGroup.visible = true;
+    this.flareGroup.visible = true;
+    this.replayEnemyGroup.visible = false;
+    this.replayMissileGroup.visible = false;
     this.director = createDirectorState();
     this.replay.reset();
     this.replayFrameCache = null;
@@ -779,12 +816,12 @@ export class IonstormEngine {
       isObjectiveTarget
     );
     this.enemies.push(entity);
-    const rig = buildEnemyMesh(
-      archetype,
-      this.textures,
-      isFriendly,
-      entity.components.map((c) => c.id)
-    );
+    if (archetype === 'boss_archon') {
+      this.bossSpawned = true;
+    }
+    const compIds = entity.components.map((c) => c.id);
+    this.enemyComponentIds.set(id, compIds);
+    const rig = buildEnemyMesh(archetype, this.textures, isFriendly, compIds);
     rig.root.position.set(pos.x, pos.y, pos.z);
     this.enemyGroup.add(rig.root);
     this.enemyRigs.set(id, rig);
@@ -909,8 +946,8 @@ export class IonstormEngine {
     }
 
     const mesh = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.45, 0.55, 5.2, 6).rotateX(Math.PI / 2),
-      new THREE.MeshBasicMaterial({ color: friendly ? 0x22d3ee : 0xf43f5e })
+      this.missileGeo,
+      friendly ? this.missileFriendlyMat : this.missileEnemyMat
     );
     mesh.position.set(pos.x, pos.y, pos.z);
     this.missileGroup.add(mesh);
@@ -1159,6 +1196,7 @@ export class IonstormEngine {
         WEAPON_SPECS.cannon.maxLife,
         WEAPON_SPECS.cannon.radius
       );
+      this.spawnBurst(muzzlePos, 2, 0xfef08a, 42, 0.95);
       this.shotsFired++;
       this.audio.playCannon();
     }
@@ -1184,6 +1222,8 @@ export class IonstormEngine {
         WEAPON_SPECS.ion.maxLife,
         WEAPON_SPECS.ion.radius
       );
+      this.spawnBurst(muzzlePos, 14, 0x22d3ee, 130, 1.9);
+      this.spawnBurst(muzzlePos, 8, 0xe0f2fe, 75, 1.3);
       this.shotsFired++;
       this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.22);
       this.audio.playIon();
@@ -1202,6 +1242,8 @@ export class IonstormEngine {
       };
       const lockedId = this.weapons.lockStatus === 'locked' ? this.weapons.lockTargetId : null;
       this.spawnMissile('player', true, launchPos, this.aircraft.quaternion, Math.max(170, this.aircraft.airspeed + 45), lockedId);
+      this.spawnBurst(launchPos, 7, 0xfef3c7, 62, 1.45);
+      this.spawnBurst(launchPos, 5, 0x94a3b8, 35, 1.6);
       this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.18);
       this.audio.playMissileLaunch();
       this.triggerHaptic(45);
@@ -1213,15 +1255,13 @@ export class IonstormEngine {
       this.weapons.flareCooldown = WEAPON_SPECS.flare.cooldownSec;
       for (let i = 0; i < 2; i++) {
         const offset = (i === 0 ? -1 : 1) * 4;
-        this.spawnFlare(
-          true,
-          {
-            x: this.aircraft.position.x + right.x * offset,
-            y: this.aircraft.position.y - 1.5,
-            z: this.aircraft.position.z + right.z * offset,
-          },
-          this.aircraft.velocity
-        );
+        const fPos = {
+          x: this.aircraft.position.x + right.x * offset,
+          y: this.aircraft.position.y - 1.5,
+          z: this.aircraft.position.z + right.z * offset,
+        };
+        this.spawnFlare(true, fPos, this.aircraft.velocity);
+        this.spawnBurst(fPos, 6, 0xffd166, 55, 1.3);
       }
       this.audio.playFlare();
       this.triggerHaptic(25);
@@ -1232,6 +1272,7 @@ export class IonstormEngine {
       this.weapons.shieldBurstCooldown = WEAPON_SPECS.shieldBurst.cooldownSec;
       this.weapons.shieldBurstActiveTimer = WEAPON_SPECS.shieldBurst.durationSec;
       this.vitals.shield = Math.min(this.vitals.maxShield, this.vitals.shield + WEAPON_SPECS.shieldBurst.instantRestore);
+      this.spawnBurst(this.aircraft.position, 12, 0x22d3ee, 85, 1.4);
       this.radioMessage = 'Shield overcharge active.';
       this.radioTimer = 2.4;
       this.audio.playIon();
@@ -1308,6 +1349,7 @@ export class IonstormEngine {
       const e = this.enemies[i];
       let targetPos = this.aircraft.position;
       let targetVel = this.aircraft.velocity;
+      let targetHpRatio = clamp(this.vitals.hull / Math.max(1, this.vitals.maxHull), 0, 1);
       if (e.isFriendly) {
         if (this.wingmanCommand === 'regroup') {
           const rightP = getAircraftRight(this.aircraft.quaternion);
@@ -1321,6 +1363,7 @@ export class IonstormEngine {
         } else if (this.wingmanCommand === 'attack_target' && selectedEnemy) {
           targetPos = selectedEnemy.position;
           targetVel = selectedEnemy.velocity;
+          targetHpRatio = clamp(selectedEnemy.hp / Math.max(1, selectedEnemy.maxHp), 0, 1);
         } else if (this.wingmanCommand === 'cover_me') {
           const threat = this.enemies
             .filter((o) => !o.isFriendly && o.koTimer <= 0)
@@ -1332,6 +1375,7 @@ export class IonstormEngine {
           if (threat) {
             targetPos = threat.position;
             targetVel = threat.velocity;
+            targetHpRatio = clamp(threat.hp / Math.max(1, threat.maxHp), 0, 1);
           }
         } else if (this.wingmanCommand === 'defend_objective' && (alivePlatform || liveHarvester)) {
           const anchor = alivePlatform || liveHarvester!;
@@ -1344,6 +1388,9 @@ export class IonstormEngine {
             })[0];
           targetPos = threat ? threat.position : anchor.position;
           targetVel = threat ? threat.velocity : { x: 0, y: 0, z: 0 };
+          targetHpRatio = threat
+            ? clamp(threat.hp / Math.max(1, threat.maxHp), 0, 1)
+            : clamp(anchor.hp / Math.max(1, anchor.maxHp), 0, 1);
         } else {
           const nearestHostile = this.enemies
             .filter((o) => !o.isFriendly && o.koTimer <= 0)
@@ -1355,11 +1402,13 @@ export class IonstormEngine {
           if (nearestHostile) {
             targetPos = nearestHostile.position;
             targetVel = nearestHostile.velocity;
+            targetHpRatio = clamp(nearestHostile.hp / Math.max(1, nearestHostile.maxHp), 0, 1);
           }
         }
       } else if (alivePlatform && e.id.charCodeAt(e.id.length - 1) % 3 === 0) {
         targetPos = alivePlatform.position;
         targetVel = { x: 0, y: 0, z: 0 };
+        targetHpRatio = clamp(alivePlatform.hp / Math.max(1, alivePlatform.maxHp), 0, 1);
       }
 
       // Check incoming missile aimed at this craft for flare/evasion AI
@@ -1369,6 +1418,8 @@ export class IonstormEngine {
         incomingMissilePos: incomingForEnemy?.position ?? null,
         wingmanCommand: e.isFriendly ? this.wingmanCommand : null,
         ionInterference: this.weather.ionInterference,
+        targetHpRatio,
+        airDensityMult: this.weather.airDensityMult,
       });
       if (decision.bossPhaseChanged) {
         this.radioMessage = `Archon-IX entering Phase ${e.bossPhase}! Watch storm discharges.`;
@@ -1464,7 +1515,10 @@ export class IonstormEngine {
       afterburner: this.aircraft.afterburner,
       rollInput: this.aircraft.controlSurfaceRoll,
       pitchInput: this.aircraft.controlSurfacePitch,
+      yawInput: this.aircraft.controlSurfaceYaw,
       throttle: this.aircraft.throttle,
+      hullRatio: clamp(this.vitals.hull / Math.max(1, this.vitals.maxHull), 0, 1),
+      shieldRatio: clamp(this.vitals.shield / Math.max(1, this.vitals.maxShield), 0, 1),
       enemies: this.enemies.map((e) => ({
         id: e.id,
         archetype: e.archetype,
@@ -1474,6 +1528,9 @@ export class IonstormEngine {
         hpRatio: clamp(e.hp / Math.max(1, e.maxHp), 0, 1),
         shieldRatio: e.maxShield > 0 ? clamp(e.shield / e.maxShield, 0, 1) : 0,
         cloakActive: e.cloakActive,
+        bossPhase: e.bossPhase,
+        destroyedComponentIds: e.components.filter((c) => c.destroyed).map((c) => c.id),
+        koTimer: e.koTimer,
       })),
       missiles: this.missiles
         .filter((m) => m.active)
@@ -1482,7 +1539,23 @@ export class IonstormEngine {
           friendly: m.friendly,
           pos: { ...m.position },
           quat: { ...m.quaternion },
+          spoofed: m.spoofedByFlareId !== null,
         })),
+      projectiles: this.projectiles
+        .filter((p) => p.active)
+        .slice(0, 28)
+        .map((p) => ({
+          id: p.id,
+          kind: p.kind,
+          friendly: p.friendly,
+          pos: { ...p.position },
+          vel: { ...p.velocity },
+        })),
+      structures: this.structures.map((st) => ({
+        id: st.id,
+        destroyed: st.kind === 'relay_ring' ? this.passedRings.has(st.id) : st.destroyed,
+        hpRatio: clamp(st.hp / Math.max(1, st.maxHp), 0, 1),
+      })),
     }));
 
     // Update continuous Web Audio synthesizer
@@ -1666,9 +1739,10 @@ export class IonstormEngine {
         this.radioTimer = 2.0;
       }
       m.trailTimer += dt;
-      if (m.trailTimer > 0.04) {
+      if (m.trailTimer > 0.032) {
         m.trailTimer = 0;
-        this.spawnBurst(m.position, 1, m.friendly ? 0xe0f2fe : 0xfda4af, 12, 1.35);
+        this.spawnBurst(m.position, 1, m.friendly ? 0xe0f2fe : 0xfda4af, 10, 1.55);
+        this.spawnBurst(m.position, 1, m.friendly ? 0xf59e0b : 0xd946ef, 18, 0.85);
       }
 
       let detonate = m.life >= m.maxLife;
@@ -1781,7 +1855,16 @@ export class IonstormEngine {
     e.shield = Math.max(0, e.shield - res.shieldDamage);
     e.hitFlash = 0.08;
 
-    this.spawnBurst(hitPos, res.shieldDamage > 0 ? 5 : 6, res.shieldDamage > 0 ? 0xe879f9 : 0xf5a524, 75, 1.5);
+    this.spawnBurst(
+      hitPos,
+      res.shieldDamage > 0 ? 7 : 8,
+      res.shieldDamage > 0 ? 0xe879f9 : 0xf5a524,
+      res.shieldDamage > 0 ? 92 : 84,
+      res.shieldDamage > 0 ? 1.65 : 1.45
+    );
+    if (res.shieldDamage > 0 && res.absorbedByFrontArc) {
+      this.spawnBurst(hitPos, 3, 0x38e8ff, 65, 1.2);
+    }
     if (fromPlayer) {
       this.shotsHit++;
       this.hitMarkerTimer = 0.14;
@@ -1792,17 +1875,21 @@ export class IonstormEngine {
     }
 
     if (e.hp <= 0 && e.koTimer <= 0) {
-      e.koTimer = e.archetype === 'boss_archon' ? 1.1 : 0.42;
+      const isBoss = e.archetype === 'boss_archon';
+      e.koTimer = isBoss ? 1.1 : 0.42;
       this.kills++;
       if (fromMissile && fromPlayer) this.missileKills++;
       this.score += e.scoreValue;
       this.killBanner = `${e.callsign} DOWN +${e.scoreValue}`;
       this.killBannerTimer = 2.6;
-      this.hitstopTimer = e.archetype === 'boss_archon' ? 0.08 : 0.04;
-      this.shakeTrauma = Math.min(1, this.shakeTrauma + (e.archetype === 'boss_archon' ? 0.85 : 0.3));
-      this.spawnBurst(e.position, e.archetype === 'boss_archon' ? 42 : 22, 0xf5a524, 210, e.archetype === 'boss_archon' ? 5.2 : 2.9);
-      this.audio.playExplosion(e.archetype === 'boss_archon' || e.archetype === 'guardian');
-      this.triggerHaptic(e.archetype === 'boss_archon' ? [60, 40, 120] : 50);
+      this.hitstopTimer = isBoss ? 0.08 : 0.04;
+      this.shakeTrauma = Math.min(1, this.shakeTrauma + (isBoss ? 0.85 : 0.3));
+      // Layered explosion: hot white/amber core + dark smoke/debris ring
+      this.spawnBurst(e.position, isBoss ? 24 : 12, 0xfef3c7, isBoss ? 240 : 170, isBoss ? 5.8 : 3.2);
+      this.spawnBurst(e.position, isBoss ? 30 : 16, 0xf5a524, isBoss ? 210 : 160, isBoss ? 4.8 : 2.6);
+      this.spawnBurst(e.position, isBoss ? 18 : 9, 0x334155, isBoss ? 115 : 88, isBoss ? 4.4 : 2.4);
+      this.audio.playExplosion(isBoss || e.archetype === 'guardian');
+      this.triggerHaptic(isBoss ? [60, 40, 120] : 50);
       this.replay.recordEvent(this.elapsedMissionSec, 'kill', `${e.callsign} KO`);
     }
   }
@@ -1841,7 +1928,7 @@ export class IonstormEngine {
 
   private evaluateObjectives(): void {
     const bossAlive = this.enemies.some((e) => e.archetype === 'boss_archon' && e.hp > 0);
-    const bossSpawned = this.director.firedWaves.size > 0;
+    const bossSpawned = this.bossSpawned;
     const res = evaluateObjectiveGraph(
       this.objectives,
       this.passedRings.size,
@@ -1917,6 +2004,7 @@ export class IonstormEngine {
   private updateVisuals(dt: number, alpha: number): void {
     // Animate mission landmarks & lightning telegraph beams
     if (this.envBuilt) {
+      this.envBuilt.cloudSeaMat.uniforms.uTime.value = this.simTime;
       for (let i = 0; i < this.envBuilt.animatedParts.length; i++) {
         this.envBuilt.animatedParts[i].rotation.z += dt * (i % 2 === 0 ? 0.25 : -0.18);
       }
@@ -1939,33 +2027,116 @@ export class IonstormEngine {
       }
     }
 
-    // If watching recorded replay, render directly from interpolated ReplayFrame
+    // If watching recorded replay, reconstruct full combat scene solely from interpolated ReplayFrame
     if (this.mode === 'replay' && this.replayFrameCache) {
       const rf = this.replayFrameCache;
+      this.enemyGroup.visible = false;
+      this.missileGroup.visible = false;
+      this.flareGroup.visible = false;
+      this.replayEnemyGroup.visible = true;
+      this.replayMissileGroup.visible = true;
+
       this.playerRig.root.position.set(rf.playerPos.x, rf.playerPos.y, rf.playerPos.z);
       this.playerRig.root.quaternion.set(rf.playerQuat.x, rf.playerQuat.y, rf.playerQuat.z, rf.playerQuat.w);
       this.playerRig.leftAileron.rotation.x = rf.rollInput * 0.35 + rf.pitchInput * 0.28;
       this.playerRig.rightAileron.rotation.x = -rf.rollInput * 0.35 + rf.pitchInput * 0.28;
+      this.playerRig.leftRudder.rotation.y = rf.yawInput * 0.3;
+      this.playerRig.rightRudder.rotation.y = rf.yawInput * 0.3;
       const abScale = rf.afterburner ? 1.85 + Math.sin(this.simTime * 42) * 0.18 : 0.45 + rf.throttle * 0.65;
       this.playerRig.afterburners.forEach((f) => {
         f.scale.set(1, 1, abScale);
         (f.material as THREE.MeshBasicMaterial).color.setHex(rf.afterburner ? 0xf59e0b : 0x22d3ee);
       });
 
-      const byId = new Map(rf.enemies.map((e) => [e.id, e]));
-      this.enemyRigs.forEach((rig, id) => {
-        const snap = byId.get(id);
-        if (!snap) {
-          rig.root.visible = false;
-          return;
+      // Reconstruct enemies (including previously killed craft & destroyed boss components)
+      const activeEnemyIds = new Set<string>();
+      for (const snap of rf.enemies) {
+        activeEnemyIds.add(snap.id);
+        let rig = this.replayEnemyRigs.get(snap.id);
+        if (!rig) {
+          const compIds = this.enemyComponentIds.get(snap.id) ?? [];
+          rig = buildEnemyMesh(snap.archetype, this.textures, snap.isFriendly, compIds);
+          this.replayEnemyGroup.add(rig.root);
+          this.replayEnemyRigs.set(snap.id, rig);
         }
         rig.root.visible = true;
         rig.root.position.set(snap.pos.x, snap.pos.y, snap.pos.z);
         rig.root.quaternion.set(snap.quat.x, snap.quat.y, snap.quat.z, snap.quat.w);
+        if (rig.spinner) rig.spinner.rotation.y += dt * (snap.archetype === 'boss_archon' ? 1.1 : 2.2);
         if (rig.shieldShell) {
           rig.shieldShell.visible = snap.shieldRatio > 0;
+          if (snap.shieldRatio > 0) {
+            (rig.shieldShell.material as THREE.MeshBasicMaterial).opacity = 0.09 + 0.14 * snap.shieldRatio;
+          }
         }
+        if (rig.componentMeshes.size > 0) {
+          const destroyedSet = new Set(snap.destroyedComponentIds);
+          rig.componentMeshes.forEach((cm, cid) => {
+            cm.visible = !destroyedSet.has(cid);
+          });
+        }
+        if (snap.archetype === 'phantom') {
+          const targetOpacity = snap.cloakActive ? 0.14 : 1.0;
+          rig.cloakMaterials.forEach((m) => {
+            m.opacity = targetOpacity;
+          });
+        }
+      }
+      this.replayEnemyRigs.forEach((rig, id) => {
+        if (!activeEnemyIds.has(id)) rig.root.visible = false;
       });
+
+      // Reconstruct missiles using shared GPU geometries/materials
+      const activeMissileIds = new Set<number>();
+      for (const ms of rf.missiles) {
+        activeMissileIds.add(ms.id);
+        let mesh = this.replayMissileMeshes.get(ms.id);
+        if (!mesh) {
+          mesh = new THREE.Mesh(
+            this.missileGeo,
+            ms.friendly ? this.missileFriendlyMat : this.missileEnemyMat
+          );
+          this.replayMissileGroup.add(mesh);
+          this.replayMissileMeshes.set(ms.id, mesh);
+        }
+        mesh.visible = true;
+        mesh.position.set(ms.pos.x, ms.pos.y, ms.pos.z);
+        mesh.quaternion.set(ms.quat.x, ms.quat.y, ms.quat.z, ms.quat.w);
+      }
+      this.replayMissileMeshes.forEach((mesh, id) => {
+        if (!activeMissileIds.has(id)) mesh.visible = false;
+      });
+
+      // Reconstruct projectile tracers
+      let rpCount = 0;
+      for (let i = 0; i < rf.projectiles.length && rpCount < MAX_PROJECTILES; i++) {
+        const p = rf.projectiles[i];
+        this._vec3.set(p.pos.x, p.pos.y, p.pos.z);
+        this._vec3b.set(p.vel.x, p.vel.y, p.vel.z);
+        if (this._vec3b.lengthSq() < 1e-4) this._vec3b.set(0, 0, -1);
+        else this._vec3b.normalize();
+        this._mat4.lookAt(this._vec3, this._vec3c.copy(this._vec3).add(this._vec3b), THREE.Object3D.DEFAULT_UP);
+        const sx = p.kind === 'ion' ? 2.4 : p.kind === 'boss_orb' ? 2.8 : 0.85;
+        const sz = p.kind === 'ion' ? 2.6 : p.kind === 'enemy_lance' ? 2.8 : 1.25;
+        this._scale.set(sx, sx, sz);
+        this._mat4.scale(this._scale);
+        this._mat4.setPosition(this._vec3);
+        this.projInstanced.setMatrixAt(rpCount, this._mat4);
+        this._color.setHex(
+          p.kind === 'ion' ? 0x22d3ee : p.kind === 'cannon' ? 0xfde047 : p.kind === 'enemy_lance' ? 0xf43f5e : 0xe879f9
+        );
+        this.projInstanced.setColorAt(rpCount, this._color);
+        rpCount++;
+      }
+      this.projInstanced.count = rpCount;
+      this.projInstanced.instanceMatrix.needsUpdate = true;
+      if (this.projInstanced.instanceColor) this.projInstanced.instanceColor.needsUpdate = true;
+
+      // Reconstruct structures visibility (rings cleared / platforms destroyed)
+      for (const stSnap of rf.structures) {
+        const mesh = this.structureMeshes.get(stSnap.id);
+        if (mesh) mesh.visible = !stSnap.destroyed;
+      }
 
       this.updateCamera(dt, alpha);
       return;
@@ -2072,6 +2243,9 @@ export class IonstormEngine {
       if (mesh) {
         mesh.position.set(f.position.x, f.position.y, f.position.z);
         mesh.scale.setScalar(1 + Math.sin(this.simTime * 28 + f.id) * 0.25);
+      }
+      if (this.rng() < 0.45) {
+        this.spawnBurst(f.position, 1, 0xfef3c7, 22, 0.95);
       }
     }
 
@@ -2565,7 +2739,13 @@ export class IonstormEngine {
 
   public startReplay(): boolean {
     if (!this.replay.startPlayback()) return false;
+    this.clearReplayMeshes();
     this.mode = 'replay';
+    this.enemyGroup.visible = false;
+    this.missileGroup.visible = false;
+    this.flareGroup.visible = false;
+    this.replayEnemyGroup.visible = true;
+    this.replayMissileGroup.visible = true;
     this.replayFrameCache = this.replay.stepPlayback(0);
     this.replayUiTimer = 0;
     this.callbacks.onReplayState?.(this.replay.getUiState());
@@ -2575,6 +2755,22 @@ export class IonstormEngine {
   public stopReplay(returnTo: GameModeState = 'gameover'): void {
     this.replay.stopPlayback();
     this.replayFrameCache = null;
+    this.clearReplayMeshes();
+    this.enemyGroup.visible = true;
+    this.missileGroup.visible = true;
+    this.flareGroup.visible = true;
+    this.replayEnemyGroup.visible = false;
+    this.replayMissileGroup.visible = false;
+    for (const st of this.structures) {
+      const mesh = this.structureMeshes.get(st.id);
+      if (!mesh) continue;
+      mesh.visible =
+        st.kind === 'relay_ring'
+          ? !this.passedRings.has(st.id)
+          : st.kind === 'extraction_gate'
+            ? true
+            : !st.destroyed;
+    }
     this.mode = returnTo;
     this.callbacks.onReplayState?.(this.replay.getUiState());
   }
@@ -2695,7 +2891,10 @@ export class IonstormEngine {
     cancelAnimationFrame(this.frameId);
     clearTimeout(this.frameId);
     this.resizeObserver?.disconnect();
-    this.envBuilt?.dispose();
+    this.clearDynamicMeshes();
+    this.missileGeo.dispose();
+    this.missileFriendlyMat.dispose();
+    this.missileEnemyMat.dispose();
     this.input.detach();
     this.audio.dispose();
     this.textures?.dispose();

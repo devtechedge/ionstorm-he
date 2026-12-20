@@ -48,23 +48,34 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
 
   // 1. Brushed aerospace titanium / graphite hull panel seams (albedo + bump)
   const [hullC, hCtx] = makeCanvas(512, 512);
-  hCtx.fillStyle = '#384454';
+  hCtx.fillStyle = '#3b4859';
   hCtx.fillRect(0, 0, 512, 512);
-  for (let i = 0; i < 650; i++) {
+  for (let i = 0; i < 900; i++) {
     const y = (i * 17) % 512;
-    const shade = 52 + ((i * 23) % 22);
-    hCtx.fillStyle = `rgba(${shade}, ${shade + 9}, ${shade + 20}, 0.25)`;
+    const shade = 54 + ((i * 23) % 24);
+    hCtx.fillStyle = `rgba(${shade}, ${shade + 10}, ${shade + 22}, 0.24)`;
     hCtx.fillRect(0, y, 512, 1);
   }
-  // Subtle camo tone panels
-  hCtx.fillStyle = 'rgba(26, 36, 48, 0.45)';
+  // Low-visibility tactical stealth tone panels
+  hCtx.fillStyle = 'rgba(24, 34, 46, 0.52)';
   hCtx.fillRect(0, 0, 128, 128);
   hCtx.fillRect(256, 128, 128, 128);
-  hCtx.fillStyle = 'rgba(130, 150, 175, 0.24)';
+  hCtx.fillRect(128, 320, 128, 64);
+  hCtx.fillStyle = 'rgba(138, 160, 188, 0.28)';
   hCtx.fillRect(128, 64, 128, 64);
   hCtx.fillRect(384, 256, 128, 128);
-  // Panel grid seams
-  hCtx.strokeStyle = '#18202a';
+  hCtx.fillRect(0, 256, 128, 64);
+  // Subtle panel edge weathering highlights
+  hCtx.strokeStyle = 'rgba(200, 218, 240, 0.14)';
+  hCtx.lineWidth = 2;
+  for (let x = 2; x < 512; x += 128) {
+    hCtx.beginPath();
+    hCtx.moveTo(x, 0);
+    hCtx.lineTo(x, 512);
+    hCtx.stroke();
+  }
+  // Crisp dark panel seams + swept stealth sawtooth splice
+  hCtx.strokeStyle = '#141c26';
   hCtx.lineWidth = 3;
   for (let x = 0; x <= 512; x += 128) {
     hCtx.beginPath();
@@ -78,18 +89,54 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     hCtx.lineTo(512, y);
     hCtx.stroke();
   }
-  // Maintenance hatches & warning stencils
-  hCtx.strokeStyle = 'rgba(245, 165, 36, 0.55)';
   hCtx.lineWidth = 2;
-  hCtx.strokeRect(20, 146, 56, 28);
-  hCtx.fillStyle = 'rgba(34, 211, 238, 0.65)';
-  hCtx.fillRect(16, 128, 96, 5);
-  hCtx.fillRect(384, 384, 96, 5);
+  hCtx.beginPath();
+  hCtx.moveTo(0, 192);
+  hCtx.lineTo(128, 256);
+  hCtx.lineTo(256, 192);
+  hCtx.lineTo(384, 256);
+  hCtx.lineTo(512, 192);
+  hCtx.stroke();
+  // Rivet dots along primary seams
+  hCtx.fillStyle = 'rgba(20, 28, 38, 0.55)';
+  for (let x = 8; x < 512; x += 16) {
+    for (let y = 6; y < 512; y += 64) {
+      hCtx.fillRect(x, y, 2, 2);
+      hCtx.fillRect(x, Math.min(510, y + 52), 2, 2);
+    }
+  }
+  // Maintenance hatches, rescue/intake chevrons & aerospace stencils
+  hCtx.strokeStyle = 'rgba(245, 165, 36, 0.72)';
+  hCtx.lineWidth = 2;
+  hCtx.strokeRect(20, 142, 62, 32);
+  hCtx.strokeRect(276, 398, 72, 28);
+  hCtx.fillStyle = 'rgba(245, 165, 36, 0.65)';
+  hCtx.beginPath();
+  hCtx.moveTo(148, 96);
+  hCtx.lineTo(166, 86);
+  hCtx.lineTo(166, 106);
+  hCtx.closePath();
+  hCtx.fill();
+  hCtx.fillStyle = 'rgba(34, 211, 238, 0.75)';
+  hCtx.fillRect(16, 126, 96, 5);
+  hCtx.fillRect(384, 382, 96, 5);
+  hCtx.fillStyle = 'rgba(220, 234, 248, 0.55)';
+  hCtx.font = 'bold 11px monospace';
+  hCtx.fillText('VX-9', 28, 162);
+  hCtx.fillText('NO STEP', 284, 416);
+  hCtx.fillText('ION-BUS', 392, 376);
   const hullAlbedo = finalize(new THREE.CanvasTexture(hullC), true, 2);
 
   const [bumpC, bCtx] = makeCanvas(512, 512);
   bCtx.fillStyle = '#808080';
   bCtx.fillRect(0, 0, 512, 512);
+  // Subtle raised panel relief variation
+  bCtx.fillStyle = '#8e8e8e';
+  bCtx.fillRect(128, 64, 128, 64);
+  bCtx.fillRect(384, 256, 128, 128);
+  bCtx.fillStyle = '#737373';
+  bCtx.fillRect(0, 0, 128, 128);
+  bCtx.fillRect(256, 128, 128, 128);
   bCtx.strokeStyle = '#1d1d1d';
   bCtx.lineWidth = 4;
   for (let x = 0; x <= 512; x += 128) {
@@ -104,32 +151,53 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     bCtx.lineTo(512, y);
     bCtx.stroke();
   }
+  bCtx.lineWidth = 2.5;
+  bCtx.beginPath();
+  bCtx.moveTo(0, 192);
+  bCtx.lineTo(128, 256);
+  bCtx.lineTo(256, 192);
+  bCtx.lineTo(384, 256);
+  bCtx.lineTo(512, 192);
+  bCtx.stroke();
   // Fastener rivets along seams
-  bCtx.fillStyle = '#b4b4b4';
-  for (let x = 12; x < 512; x += 32) {
-    for (let y = 12; y < 512; y += 32) {
-      bCtx.fillRect(x, y, 3, 3);
+  bCtx.fillStyle = '#c4c4c4';
+  for (let x = 10; x < 512; x += 24) {
+    for (let y = 8; y < 512; y += 32) {
+      bCtx.fillRect(x, y, 2.5, 2.5);
     }
   }
   const hullBump = finalize(new THREE.CanvasTexture(bumpC), false, 2);
 
-  // 2. Hostile obsidian-violet energy armor texture
+  // 2. Hostile obsidian-violet energy armor texture with faceted plate seams
   const [ehC, ehCtx] = makeCanvas(256, 256);
-  ehCtx.fillStyle = '#1b1429';
+  ehCtx.fillStyle = '#181126';
   ehCtx.fillRect(0, 0, 256, 256);
-  ehCtx.strokeStyle = '#d946ef';
-  ehCtx.globalAlpha = 0.5;
-  ehCtx.lineWidth = 3;
+  ehCtx.fillStyle = '#261a3b';
+  ehCtx.fillRect(16, 16, 96, 80);
+  ehCtx.fillRect(140, 132, 96, 92);
+  ehCtx.fillStyle = '#362054';
+  ehCtx.fillRect(136, 20, 88, 64);
+  ehCtx.strokeStyle = '#0d0816';
+  ehCtx.lineWidth = 4;
+  ehCtx.strokeRect(4, 4, 248, 248);
   ehCtx.beginPath();
-  ehCtx.moveTo(0, 64);
+  ehCtx.moveTo(0, 128);
   ehCtx.lineTo(256, 128);
-  ehCtx.moveTo(0, 192);
-  ehCtx.lineTo(256, 128);
+  ehCtx.moveTo(128, 0);
+  ehCtx.lineTo(128, 256);
   ehCtx.stroke();
-  ehCtx.globalAlpha = 0.3;
-  ehCtx.fillStyle = '#4c1d95';
-  ehCtx.fillRect(32, 32, 64, 64);
-  ehCtx.fillRect(140, 140, 84, 48);
+  ehCtx.strokeStyle = '#d946ef';
+  ehCtx.globalAlpha = 0.62;
+  ehCtx.lineWidth = 2.5;
+  ehCtx.beginPath();
+  ehCtx.moveTo(0, 56);
+  ehCtx.lineTo(128, 128);
+  ehCtx.lineTo(256, 56);
+  ehCtx.moveTo(0, 200);
+  ehCtx.lineTo(128, 128);
+  ehCtx.lineTo(256, 200);
+  ehCtx.stroke();
+  ehCtx.globalAlpha = 1;
   const hostileHull = finalize(new THREE.CanvasTexture(ehC), true, 1);
 
   // 3. Soft radial cumulonimbus puff
@@ -228,138 +296,191 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
  */
 export function updateLiveMfds(tex: ProceduralTexturePack, hud: HudSnapshot | null): void {
   const drawFrame = (ctx: CanvasRenderingContext2D, title: string) => {
-    ctx.fillStyle = '#06111e';
+    ctx.fillStyle = '#040c17';
     ctx.fillRect(0, 0, 256, 256);
-    ctx.strokeStyle = 'rgba(34, 211, 238, 0.35)';
-    ctx.lineWidth = 4;
+    // Subtle phosphor grid tint
+    ctx.strokeStyle = 'rgba(34, 211, 238, 0.08)';
+    ctx.lineWidth = 1;
+    for (let i = 32; i < 256; i += 32) {
+      ctx.beginPath();
+      ctx.moveTo(i, 36);
+      ctx.lineTo(i, 248);
+      ctx.moveTo(8, i);
+      ctx.lineTo(248, i);
+      ctx.stroke();
+    }
+    ctx.fillStyle = 'rgba(14, 116, 144, 0.22)';
+    ctx.fillRect(6, 6, 244, 30);
+    ctx.strokeStyle = 'rgba(34, 211, 238, 0.52)';
+    ctx.lineWidth = 3;
     ctx.strokeRect(4, 4, 248, 248);
-    ctx.fillStyle = '#22d3ee';
-    ctx.font = 'bold 16px monospace';
-    ctx.fillText(title, 16, 28);
+    ctx.fillStyle = '#38e8ff';
+    ctx.font = 'bold 17px monospace';
+    ctx.fillText(title, 14, 27);
   };
 
-  // LEFT MFD: Live Tactical Radar + RWR warning arcs
+  // LEFT MFD: Live Tactical Radar + rotating sweep line + RWR warning arcs
   const lc = tex.liveMfds.leftCtx;
   drawFrame(lc, 'TAC-RDR');
-  lc.strokeStyle = 'rgba(34,211,238,0.32)';
+  lc.strokeStyle = 'rgba(34,211,238,0.34)';
   lc.lineWidth = 2;
-  [36, 70, 102].forEach((r) => {
+  [36, 68, 100].forEach((r) => {
     lc.beginPath();
-    lc.arc(128, 138, r, 0, Math.PI * 2);
+    lc.arc(128, 140, r, 0, Math.PI * 2);
     lc.stroke();
   });
+  // Compass ticks around outer ring
+  for (let i = 0; i < 12; i++) {
+    const a = (i * Math.PI) / 6;
+    const inner = i % 3 === 0 ? 90 : 95;
+    lc.beginPath();
+    lc.moveTo(128 + Math.cos(a) * inner, 140 + Math.sin(a) * inner);
+    lc.lineTo(128 + Math.cos(a) * 102, 140 + Math.sin(a) * 102);
+    lc.stroke();
+  }
   lc.beginPath();
-  lc.moveTo(128, 36);
+  lc.moveTo(128, 40);
   lc.lineTo(128, 240);
-  lc.moveTo(26, 138);
-  lc.lineTo(230, 138);
+  lc.moveTo(28, 140);
+  lc.lineTo(228, 140);
   lc.stroke();
+  // Animated subtle radar sweep line
+  const sweepAng = (Date.now() * 0.0022) % (Math.PI * 2);
+  lc.strokeStyle = 'rgba(56, 232, 255, 0.55)';
+  lc.lineWidth = 2;
+  lc.beginPath();
+  lc.moveTo(128, 140);
+  lc.lineTo(128 + Math.cos(sweepAng) * 100, 140 + Math.sin(sweepAng) * 100);
+  lc.stroke();
+  // Ownship chevron
   lc.fillStyle = '#e0f7ff';
   lc.beginPath();
-  lc.moveTo(128, 131);
-  lc.lineTo(122, 144);
-  lc.lineTo(134, 144);
+  lc.moveTo(128, 132);
+  lc.lineTo(121, 146);
+  lc.lineTo(135, 146);
   lc.closePath();
   lc.fill();
   if (hud) {
     for (const c of hud.radarContacts) {
-      const px = 128 + c.dx * 96;
-      const py = 138 + c.dz * 96;
-      lc.fillStyle = c.missile ? '#facc15' : c.friendly ? '#22d3ee' : c.boss ? '#fb7185' : c.selected ? '#ffffff' : '#d946ef';
-      const sz = c.boss ? 10 : c.selected ? 8 : 6;
+      const px = 128 + c.dx * 94;
+      const py = 140 + c.dz * 94;
+      lc.fillStyle = c.missile ? '#facc15' : c.friendly ? '#22d3ee' : c.boss ? '#fb7185' : c.selected ? '#ffffff' : '#e879f9';
+      const sz = c.boss ? 11 : c.selected ? 9 : 7;
       lc.fillRect(px - sz / 2, py - sz / 2, sz, sz);
+      if (c.selected) {
+        lc.strokeStyle = '#38e8ff';
+        lc.lineWidth = 2;
+        lc.strokeRect(px - 8, py - 8, 16, 16);
+      }
     }
     for (const t of hud.rwrThreats) {
       const rad = ((t.angleDeg - 90) * Math.PI) / 180;
       lc.strokeStyle = t.kind === 'missile' ? '#fb7185' : '#f5a524';
-      lc.lineWidth = 5;
+      lc.lineWidth = 6;
       lc.beginPath();
-      lc.arc(128, 138, 104, rad - 0.18, rad + 0.18);
+      lc.arc(128, 140, 105, rad - 0.2, rad + 0.2);
       lc.stroke();
     }
-    lc.fillStyle = '#94a3b8';
-    lc.font = '13px monospace';
-    lc.fillText(`${String(hud.headingDeg).padStart(3, '0')}°`, 188, 28);
+    lc.fillStyle = '#e2f7ff';
+    lc.font = 'bold 15px monospace';
+    lc.fillText(`HDG ${String(hud.headingDeg).padStart(3, '0')}°`, 164, 27);
   }
   tex.mfdLeft.needsUpdate = true;
 
-  // CENTER MFD: Live Artificial Horizon (pitch/roll ladder) + G / AoA / Energy
+  // CENTER MFD: Live Artificial Horizon (pitch/roll ladder + labels) + G / AoA / Energy
   const cc = tex.liveMfds.centerCtx;
   drawFrame(cc, 'ATT / E-M');
   const pitchPx = hud ? hud.pitchDeg * 1.45 : 0;
   const rollRad = hud ? (-hud.rollDeg * Math.PI) / 180 : 0;
   cc.save();
   cc.beginPath();
-  cc.rect(18, 40, 220, 165);
+  cc.rect(18, 44, 220, 158);
   cc.clip();
-  cc.translate(128, 124);
+  cc.translate(128, 123);
   cc.rotate(rollRad);
   cc.translate(0, pitchPx);
-  cc.fillStyle = 'rgba(14, 116, 178, 0.35)';
-  cc.fillRect(-190, -180, 380, 180);
-  cc.fillStyle = 'rgba(180, 110, 40, 0.32)';
-  cc.fillRect(-190, 0, 380, 180);
+  cc.fillStyle = 'rgba(14, 116, 178, 0.42)';
+  cc.fillRect(-200, -190, 400, 190);
+  cc.fillStyle = 'rgba(180, 104, 34, 0.38)';
+  cc.fillRect(-200, 0, 400, 190);
   cc.strokeStyle = '#38e8ff';
-  cc.lineWidth = 2.5;
+  cc.lineWidth = 3;
   cc.beginPath();
-  cc.moveTo(-160, 0);
-  cc.lineTo(160, 0);
+  cc.moveTo(-170, 0);
+  cc.lineTo(170, 0);
   cc.stroke();
-  cc.strokeStyle = 'rgba(255,255,255,0.45)';
-  cc.lineWidth = 1.5;
+  cc.strokeStyle = 'rgba(255,255,255,0.6)';
+  cc.fillStyle = 'rgba(226,247,255,0.85)';
+  cc.font = '11px monospace';
+  cc.lineWidth = 2;
   [-30, -15, 15, 30].forEach((p) => {
     const y = -p * 1.45;
     cc.beginPath();
-    cc.moveTo(-26, y);
-    cc.lineTo(26, y);
+    cc.moveTo(-28, y);
+    cc.lineTo(-10, y);
+    cc.moveTo(10, y);
+    cc.lineTo(28, y);
     cc.stroke();
+    cc.fillText(`${Math.abs(p)}`, 32, y + 4);
   });
   cc.restore();
+  cc.strokeStyle = 'rgba(34,211,238,0.45)';
+  cc.lineWidth = 2;
+  cc.strokeRect(18, 44, 220, 158);
   // Fixed boresight gull-wing
   cc.strokeStyle = '#f5a524';
-  cc.lineWidth = 3;
+  cc.lineWidth = 3.5;
   cc.beginPath();
-  cc.moveTo(96, 124);
-  cc.lineTo(118, 124);
+  cc.moveTo(92, 123);
+  cc.lineTo(116, 123);
   cc.lineTo(128, 132);
-  cc.lineTo(138, 124);
-  cc.lineTo(160, 124);
+  cc.lineTo(140, 123);
+  cc.lineTo(164, 123);
   cc.stroke();
+  // Bottom telemetry readout bar
+  cc.fillStyle = '#071829';
+  cc.fillRect(16, 210, 224, 34);
   cc.fillStyle = '#e2f7ff';
-  cc.font = 'bold 14px monospace';
+  cc.font = 'bold 16px monospace';
   if (hud) {
-    cc.fillText(`${hud.gLoad.toFixed(1)}G`, 20, 232);
-    cc.fillText(`AOA ${hud.aoaDeg}°`, 92, 232);
-    cc.fillText(`M${hud.mach.toFixed(2)}`, 188, 232);
+    cc.fillText(`${hud.gLoad.toFixed(1)}G`, 22, 233);
+    cc.fillStyle = hud.aoaDeg > 16 ? '#fb7185' : '#38e8ff';
+    cc.fillText(`A${hud.aoaDeg}°`, 96, 233);
+    cc.fillStyle = '#fbbf24';
+    cc.fillText(`M${hud.mach.toFixed(2)}`, 172, 233);
   }
   tex.mfdCenter.needsUpdate = true;
 
-  // RIGHT MFD: Live Systems & Ordnance Status
+  // RIGHT MFD: Live Systems & Ordnance Status with crisp numeric percentages
   const rc = tex.liveMfds.rightCtx;
   drawFrame(rc, 'ORD / SYS');
   const bars = hud
     ? [
-        { label: 'SHD', pct: hud.shieldPct / 100, y: 74, col: '#22d3ee' },
-        { label: 'HUL', pct: hud.hullPct / 100, y: 112, col: hud.hullPct < 30 ? '#fb7185' : '#f5a524' },
-        { label: 'ION', pct: hud.ionChargePct / 100, y: 150, col: '#38bdf8' },
-        { label: 'TMP', pct: hud.cannonHeatPct / 100, y: 188, col: hud.cannonOverheated ? '#fb7185' : '#fbbf24' },
-        { label: 'FUL', pct: hud.fuelPct / 100, y: 226, col: '#34d399' },
+        { label: 'SHD', pct: hud.shieldPct / 100, y: 76, col: '#22d3ee' },
+        { label: 'HUL', pct: hud.hullPct / 100, y: 114, col: hud.hullPct < 30 ? '#fb7185' : '#f5a524' },
+        { label: 'ION', pct: hud.ionChargePct / 100, y: 152, col: '#38bdf8' },
+        { label: 'TMP', pct: hud.cannonHeatPct / 100, y: 190, col: hud.cannonOverheated ? '#fb7185' : '#fbbf24' },
+        { label: 'FUL', pct: hud.fuelPct / 100, y: 228, col: '#34d399' },
       ]
     : [
-        { label: 'SHD', pct: 1, y: 74, col: '#22d3ee' },
-        { label: 'HUL', pct: 1, y: 112, col: '#f5a524' },
-        { label: 'ION', pct: 1, y: 150, col: '#38bdf8' },
-        { label: 'TMP', pct: 0.1, y: 188, col: '#fbbf24' },
-        { label: 'FUL', pct: 1, y: 226, col: '#34d399' },
+        { label: 'SHD', pct: 1, y: 76, col: '#22d3ee' },
+        { label: 'HUL', pct: 1, y: 114, col: '#f5a524' },
+        { label: 'ION', pct: 1, y: 152, col: '#38bdf8' },
+        { label: 'TMP', pct: 0.1, y: 190, col: '#fbbf24' },
+        { label: 'FUL', pct: 1, y: 228, col: '#34d399' },
       ];
   bars.forEach((b) => {
-    rc.fillStyle = '#94a3b8';
-    rc.font = 'bold 14px monospace';
-    rc.fillText(b.label, 18, b.y);
+    const clamped = Math.max(0, Math.min(1, b.pct));
+    rc.fillStyle = '#cbd5e1';
+    rc.font = 'bold 15px monospace';
+    rc.fillText(b.label, 14, b.y);
     rc.fillStyle = 'rgba(255,255,255,0.12)';
-    rc.fillRect(62, b.y - 12, 174, 14);
+    rc.fillRect(58, b.y - 14, 134, 17);
     rc.fillStyle = b.col;
-    rc.fillRect(62, b.y - 12, 174 * Math.max(0, Math.min(1, b.pct)), 14);
+    rc.fillRect(58, b.y - 14, 134 * clamped, 17);
+    rc.fillStyle = '#f1f5f9';
+    rc.font = 'bold 14px monospace';
+    rc.fillText(`${Math.round(clamped * 100)}%`, 199, b.y);
   });
   tex.mfdRight.needsUpdate = true;
 }

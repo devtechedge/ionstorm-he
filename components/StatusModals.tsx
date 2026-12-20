@@ -9,6 +9,7 @@ interface PauseModalProps {
   onResume: () => void;
   onRestart: () => void;
   onOpenSettings: () => void;
+  onWatchReplay?: () => void;
   onQuitToTitle: () => void;
 }
 
@@ -17,6 +18,7 @@ export function PauseModal({
   onResume,
   onRestart,
   onOpenSettings,
+  onWatchReplay,
   onQuitToTitle,
 }: PauseModalProps) {
   return (
@@ -41,6 +43,16 @@ export function PauseModal({
             <RotateCcw className="h-4 w-4" />
             Restart Operation
           </button>
+          {onWatchReplay && (
+            <button
+              type="button"
+              onClick={onWatchReplay}
+              className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded border border-fuchsia-400/60 bg-fuchsia-500/15 text-sm font-semibold text-fuchsia-100 hover:bg-fuchsia-500/25"
+            >
+              <Film className="h-4 w-4" />
+              Watch Replay
+            </button>
+          )}
           <button
             type="button"
             onClick={onOpenSettings}

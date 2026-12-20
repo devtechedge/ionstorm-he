@@ -202,6 +202,7 @@ export interface EnemyComponent {
   label: string;
   offset: Vec3;
   hitboxRadius: number;
+  halfExtents?: Vec3; // quaternion-rotated OBB half-sizes for faithful component silhouettes
   effect: 'shield_regen' | 'fire_rate' | 'defense_turret';
   hp: number;
   maxHp: number;
@@ -220,8 +221,12 @@ export interface EnemyEntity {
   angularVelocity: Vec3;
   speed: number;
   aoaDeg: number;
+  sideslipDeg: number;
   gLoad: number;
   energy: number;
+  stalling: boolean;
+  closureRate: number; // + = closing toward target (m/s)
+  aspectAngleDeg: number; // 0 = tail aspect, 180 = head-on
   hp: number;
   maxHp: number;
   shield: number;

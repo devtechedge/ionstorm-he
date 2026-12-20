@@ -1,18 +1,30 @@
+import fs from 'node:fs';
 import { defineConfig, devices } from '@playwright/test';
+
+const containerShell = '/ms-playwright/chrome-headless-shell-linux64/chrome-headless-shell';
+const useSystemShell = !process.env.CI && fs.existsSync(containerShell);
 
 export default defineConfig({
   testDir: './tests/e2e',
-  timeout: 90_000,
-  expect: { timeout: 20_000 },
+  timeout: 45_000,
+  expect: { timeout: 12_000 },
   fullyParallel: false,
-  retries: process.env.CI ? 2 : 0,
   workers: 1,
-  reporter: process.env.CI ? [['list'], ['html', { open: 'never' }]] : 'list',
+  retries: process.env.CI ? 1 : 0,
+  reporter: process.env.CI ? [['github'], ['html', { open: 'never' }]] : 'list',
   use: {
-    baseURL: 'http://localhost:3000',
-    trace: 'retain-on-failure',
+    baseURL: process.env.E2E_BASE_URL || 'http://localhost:3000',
+    trace: 'on-first-retry',
     screenshot: 'only-on-failure',
-    video: 'retain-on-failure',
+    launchOptions: {
+      executablePath: useSystemShell ? containerShell : undefined,
+      args: [
+        '--use-gl=angle',
+        '--use-angle=swiftshader',
+        '--enable-unsafe-swiftshader',
+        '--ignore-gpu-blocklist',
+      ],
+    },
   },
   projects: [
     {
@@ -20,10 +32,13 @@ export default defineConfig({
       use: { ...devices['Desktop Chrome'] },
     },
   ],
-  webServer: {
-    command: 'bunx next dev -p 3000',
-    url: 'http://localhost:3000',
-    reuseExistingServer: !process.env.CI,
-    timeout: 180_000,
-  },
+  webServer: process.env.E2E_SKIP_SERVER
+    ? undefined
+    : {
+        command:
+          'node -e "const fs=require(\'node:fs\'); if(fs.existsSync(\'.next/standalone/server.js\')){ fs.cpSync(\'.next/static\',\'.next/standalone/.next/static\',{recursive:true}); if(fs.existsSync(\'public\')) fs.cpSync(\'public\',\'.next/standalone/public\',{recursive:true}); } process.exit(0)" && HOSTNAME=localhost PORT=3000 node .next/standalone/server.js',
+        url: 'http://localhost:3000',
+        reuseExistingServer: !process.env.CI,
+        timeout: 90_000,
+      },
 });

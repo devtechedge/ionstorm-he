@@ -2,25 +2,30 @@
 
 All notable changes to **IONSTORM: SKYFRONT** are documented in this file.
 
-## [Unreleased]
+## [0.3.0] - OVERDRIVE III
 
 ### Added
-- Real Playwright smoke suite (`tests/e2e/smoke.spec.ts` + `playwright.config.ts`) covering the title screen, the operations drawer, the cockpit HUD boot and the portrait hint; a Playwright CI job uploads the report on failure.
-- `SECURITY.md` with the threat model and reporting route, plus Dependabot for Bun and GitHub Actions updates.
-- `robots.txt` and `sitemap.xml` generated from the App Router, and canonical / Open Graph URL metadata.
-- Overlay hover-reveal scrollbars for the menu panes.
+- **Shared enemy aerodynamic dynamics (`src/game/ai.ts`)**: archetype-specific mass, thrust, wing area, parasite/induced drag, stall speed, AoA, sideslip, turn-induced energy loss, speed-dependent control authority, closure rate, and aspect angle using the shared flight-model coefficients.
+- **Faithful combat replay reconstruction (`src/game/replay.ts`, `src/game/engine.ts`)**: records and independently reconstructs player yaw/control surfaces, enemies (including destroyed boss components, boss phase, cloak, and KO timers), wingman, missiles, projectiles (interpolated), and structure visibility without reading live simulation state during playback.
+- **Quaternion-rotated OBB component hitboxes (`src/game/collision.ts`)**: `intersectSegmentAABB` and `testSweptComponentOBBHit` transform swept projectile segments into the enemy body frame for exact rectangular component silhouettes.
+- **Distinct mission theatre landmarks (`src/game/environment.ts`)**: skyway arches (`redline`), vertical rain-curtain squall shafts (`cloudbreak`), overhead collector halo ring and conduit struts (`ion_divide`), and 220-star zenith field with lift-tether trusses and debris (`black_zenith`).
+- **Executable Playwright E2E suite (`playwright.config.ts`, `tests/e2e/smoke.spec.ts`)**: real `@playwright/test` suite verifying Operations launcher, all 4 missions, Viper-2 wingman bar, pause/settings drawer, mobile landscape touch controls + airbrake, and portrait rotate guard. The CI job uploads the report on failure.
+- **Repository hardening**: `SECURITY.md` with the threat model and reporting route, Dependabot for Bun and GitHub Actions, generated `robots.txt` and `sitemap.xml`, canonical and Open Graph URL metadata, and overlay hover-reveal scrollbars for the menu panes.
+
+### Fixed
+- Fixed `bossSpawned` bug in `src/game/engine.ts` (`this.director.firedWaves.size > 0` replaced with explicit `this.bossSpawned` flag set only when `boss_archon` spawns).
+- Fixed hardcoded `targetHpRatio` (`1`) in `stepEnemyAI`, passing real player/target/structure hull ratios and live `airDensityMult`.
+- Eliminated per-missile `CylinderGeometry` / `MeshBasicMaterial` GPU memory leak by reusing shared missile geometry/materials and disposing them on shutdown; lightning bolt geometries are now disposed on mission clear.
+- Added explicit `pointerId` guards on mobile `BRK` and `FIRE` hold buttons so stray multi-touch events cannot prematurely release them.
+- Dependency advisories in `postcss` cleared through an override.
 
 ### Changed
+- Standardized package management, scripts, CI (`.github/workflows/ci.yml`) and documentation on **Bun** (`bun.lock`, `bun install --frozen-lockfile`), added `@playwright/test` as a devDependency, and removed unused template dependencies.
 - The service worker is network-first for navigations and HTML, stale-while-revalidate for hashed assets, with a versioned cache, so a deploy no longer serves a stale app shell.
 - Security headers (nosniff, frame deny, referrer, permissions, production CSP) are set in `next.config.ts`.
 - Display fonts are self-hosted in `app/fonts` through `next/font/local`, so the build no longer depends on fetching Google Fonts.
-- CI runs on Bun against the committed `bun.lock`; the package name is `ionstorm-he`.
 - The viewport no longer blocks pinch zoom.
 
-### Fixed
-- Dependency advisories in `postcss`.
-
-## [0.2.0] - OVERDRIVE II
 
 ### Added
 - **Simplified aerodynamic force model (`src/game/flight.ts`)**: altitude-dependent air density, dynamic pressure, lift curve with stall separation, parasite/induced/airbrake/wave drag, per-axis rotational inertia & damping, wind/turbulence sampling, and previous-vs-current state interpolation.

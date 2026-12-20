@@ -1,7 +1,14 @@
 import {
   clamp,
+  computeAirDensity,
+  computeDragCoefficient,
+  computeLiftCoefficient,
+  DEFAULT_FLIGHT_PARAMS,
   getAircraftForward,
   getAircraftRight,
+  getAircraftUp,
+  GRAVITY,
+  inverseRotateVecByQuat,
   quatFromAxisAngle,
   quatMultiply,
   quatNormalize,
@@ -24,6 +31,14 @@ export interface ArchetypeSpec {
   hp: number;
   shield: number;
   shieldFrontBonus: number;
+  mass: number;
+  maxThrust: number;
+  wingArea: number;
+  baseDragCoeff: number;
+  inducedDragFactor: number;
+  stallSpeed: number;
+  stallAoADeg: number;
+  maxG: number;
   maxSpeed: number;
   minSpeed: number;
   turnRate: number;
@@ -48,8 +63,16 @@ export const ENEMY_SPECS: Record<EnemyArchetype, ArchetypeSpec> = {
     hp: 45,
     shield: 0,
     shieldFrontBonus: 0,
+    mass: 6400,
+    maxThrust: 96000,
+    wingArea: 22,
+    baseDragCoeff: 0.03,
+    inducedDragFactor: 0.095,
+    stallSpeed: 58,
+    stallAoADeg: 18,
+    maxG: 7.5,
     maxSpeed: 168,
-    minSpeed: 88,
+    minSpeed: 64,
     turnRate: 1.65,
     accel: 44,
     drag: 0.0014,
@@ -69,8 +92,16 @@ export const ENEMY_SPECS: Record<EnemyArchetype, ArchetypeSpec> = {
     hp: 78,
     shield: 28,
     shieldFrontBonus: 0,
+    mass: 9800,
+    maxThrust: 158000,
+    wingArea: 29,
+    baseDragCoeff: 0.028,
+    inducedDragFactor: 0.088,
+    stallSpeed: 62,
+    stallAoADeg: 20,
+    maxG: 9.0,
     maxSpeed: 186,
-    minSpeed: 96,
+    minSpeed: 68,
     turnRate: 1.88,
     accel: 50,
     drag: 0.0013,
@@ -90,8 +121,16 @@ export const ENEMY_SPECS: Record<EnemyArchetype, ArchetypeSpec> = {
     hp: 95,
     shield: 48,
     shieldFrontBonus: 0,
+    mass: 12600,
+    maxThrust: 148000,
+    wingArea: 30,
+    baseDragCoeff: 0.034,
+    inducedDragFactor: 0.115,
+    stallSpeed: 64,
+    stallAoADeg: 17,
+    maxG: 6.5,
     maxSpeed: 152,
-    minSpeed: 76,
+    minSpeed: 70,
     turnRate: 1.22,
     accel: 36,
     drag: 0.0016,
@@ -111,8 +150,16 @@ export const ENEMY_SPECS: Record<EnemyArchetype, ArchetypeSpec> = {
     hp: 130,
     shield: 115,
     shieldFrontBonus: 0.45,
+    mass: 13400,
+    maxThrust: 178000,
+    wingArea: 34,
+    baseDragCoeff: 0.032,
+    inducedDragFactor: 0.1,
+    stallSpeed: 62,
+    stallAoADeg: 18.5,
+    maxG: 7.5,
     maxSpeed: 176,
-    minSpeed: 92,
+    minSpeed: 68,
     turnRate: 1.56,
     accel: 46,
     drag: 0.0014,
@@ -132,8 +179,16 @@ export const ENEMY_SPECS: Record<EnemyArchetype, ArchetypeSpec> = {
     hp: 105,
     shield: 68,
     shieldFrontBonus: 0.15,
+    mass: 8900,
+    maxThrust: 182000,
+    wingArea: 28,
+    baseDragCoeff: 0.025,
+    inducedDragFactor: 0.082,
+    stallSpeed: 60,
+    stallAoADeg: 22,
+    maxG: 9.5,
     maxSpeed: 204,
-    minSpeed: 108,
+    minSpeed: 66,
     turnRate: 2.12,
     accel: 56,
     drag: 0.0012,
@@ -154,6 +209,14 @@ export const ENEMY_SPECS: Record<EnemyArchetype, ArchetypeSpec> = {
     hp: 340,
     shield: 185,
     shieldFrontBonus: 0.25,
+    mass: 42000,
+    maxThrust: 295000,
+    wingArea: 84,
+    baseDragCoeff: 0.055,
+    inducedDragFactor: 0.14,
+    stallSpeed: 40,
+    stallAoADeg: 16,
+    maxG: 4.0,
     maxSpeed: 88,
     minSpeed: 44,
     turnRate: 0.56,
@@ -175,8 +238,16 @@ export const ENEMY_SPECS: Record<EnemyArchetype, ArchetypeSpec> = {
     hp: 1220,
     shield: 560,
     shieldFrontBonus: 0.35,
+    mass: 78000,
+    maxThrust: 660000,
+    wingArea: 145,
+    baseDragCoeff: 0.045,
+    inducedDragFactor: 0.125,
+    stallSpeed: 50,
+    stallAoADeg: 17.5,
+    maxG: 5.0,
     maxSpeed: 124,
-    minSpeed: 58,
+    minSpeed: 54,
     turnRate: 0.78,
     accel: 24,
     drag: 0.0018,
@@ -214,6 +285,7 @@ export function createEnemyEntity(
             label: 'Port Ion Generator',
             offset: { x: -34, y: 2, z: -4 },
             hitboxRadius: 15,
+            halfExtents: { x: 11, y: 7, z: 16 },
             effect: 'shield_regen' as const,
             hp: Math.round(240 * difficultyMult),
             maxHp: Math.round(240 * difficultyMult),
@@ -224,6 +296,7 @@ export function createEnemyEntity(
             label: 'Starboard Ion Generator',
             offset: { x: 34, y: 2, z: -4 },
             hitboxRadius: 15,
+            halfExtents: { x: 11, y: 7, z: 16 },
             effect: 'fire_rate' as const,
             hp: Math.round(240 * difficultyMult),
             maxHp: Math.round(240 * difficultyMult),
@@ -234,6 +307,7 @@ export function createEnemyEntity(
             label: 'Dorsal Shield Relay',
             offset: { x: 0, y: 12, z: 8 },
             hitboxRadius: 14,
+            halfExtents: { x: 9, y: 9, z: 12 },
             effect: 'shield_regen' as const,
             hp: Math.round(200 * difficultyMult),
             maxHp: Math.round(200 * difficultyMult),
@@ -247,6 +321,7 @@ export function createEnemyEntity(
               label: 'Port Defense Node',
               offset: { x: -18, y: 3, z: 0 },
               hitboxRadius: 10,
+              halfExtents: { x: 8, y: 6, z: 9 },
               effect: 'defense_turret' as const,
               hp: Math.round(90 * difficultyMult),
               maxHp: Math.round(90 * difficultyMult),
@@ -257,6 +332,7 @@ export function createEnemyEntity(
               label: 'Starboard Defense Node',
               offset: { x: 18, y: 3, z: 0 },
               hitboxRadius: 10,
+              halfExtents: { x: 8, y: 6, z: 9 },
               effect: 'defense_turret' as const,
               hp: Math.round(90 * difficultyMult),
               maxHp: Math.round(90 * difficultyMult),
@@ -265,7 +341,7 @@ export function createEnemyEntity(
           ]
         : [];
 
-  const startSpeed = (spec.minSpeed + spec.maxSpeed) * 0.55;
+  const startSpeed = (spec.minSpeed + spec.maxSpeed) * 0.62;
   return {
     id,
     callsign,
@@ -278,8 +354,12 @@ export function createEnemyEntity(
     angularVelocity: { x: 0, y: 0, z: 0 },
     speed: startSpeed,
     aoaDeg: 1.5,
+    sideslipDeg: 0,
     gLoad: 1.0,
-    energy: position.y + (startSpeed * startSpeed) / (2 * 9.81),
+    energy: position.y + (startSpeed * startSpeed) / (2 * GRAVITY),
+    stalling: false,
+    closureRate: 0,
+    aspectAngleDeg: 180,
     hp: hpScaled,
     maxHp: hpScaled,
     shield: shieldScaled,
@@ -385,8 +465,19 @@ export function selectManeuver(
   if (missileThreatened && enemy.archetype !== 'guardian') {
     return 'missile_evade';
   }
-  if (enemy.isFriendly && wingmanCommand === 'regroup') {
-    return 'formation';
+  if (enemy.isFriendly && wingmanCommand) {
+    switch (wingmanCommand) {
+      case 'regroup':
+        return 'formation';
+      case 'attack_target':
+        return distToTarget < 240 ? 'lag_pursuit' : 'lead_pursuit';
+      case 'defend_objective':
+        return distToTarget < 320 ? 'lead_pursuit' : 'bracket';
+      case 'cover_me':
+        return distToTarget < 300 ? 'high_yo_yo' : 'lead_pursuit';
+      case 'engage_nearest':
+        break;
+    }
   }
   if (enemy.aiState === 'retreat') return 'disengage';
   if (enemy.aiState === 'patrol' || enemy.aiState === 'detect') return 'cruise';
@@ -460,6 +551,8 @@ export function stepEnemyAI(
     incomingMissilePos?: Vec3 | null;
     wingmanCommand?: WingmanCommand | null;
     ionInterference?: number;
+    targetHpRatio?: number;
+    airDensityMult?: number;
   } = {}
 ): AIDecision {
   const decision: AIDecision = {
@@ -573,15 +666,26 @@ export function stepEnemyAI(
     enemy.rwrThreatDir = null;
   }
 
-  // Relative energy calculation
+  // Relative energy, closure rate & aspect angle geometry
   const targetSpeed = Math.hypot(targetVel.x, targetVel.y, targetVel.z);
-  const targetEnergy = targetPos.y + (targetSpeed * targetSpeed) / (2 * 9.81);
-  enemy.energy = enemy.position.y + (enemy.speed * enemy.speed) / (2 * 9.81);
+  const targetEnergy = targetPos.y + (targetSpeed * targetSpeed) / (2 * GRAVITY);
+  enemy.energy = enemy.position.y + (enemy.speed * enemy.speed) / (2 * GRAVITY);
   const energyDiff = enemy.energy - targetEnergy;
   const altDiff = enemy.position.y - targetPos.y;
+  const toTargetUnit = dist > 0.01 ? { x: dx / dist, y: dy / dist, z: dz / dist } : { x: 0, y: 0, z: -1 };
+  const relVel = {
+    x: enemy.velocity.x - targetVel.x,
+    y: enemy.velocity.y - targetVel.y,
+    z: enemy.velocity.z - targetVel.z,
+  };
+  enemy.closureRate = vecDot(relVel, toTargetUnit); // positive when closing
+  const targetVelDir = targetSpeed > 5 ? vecNormalize(targetVel) : toTargetUnit;
+  enemy.aspectAngleDeg = (Math.acos(clamp(vecDot(targetVelDir, toTargetUnit), -1, 1)) * 180) / Math.PI;
+
+  const targetHpRatio = clamp(options.targetHpRatio ?? 1.0, 0, 1);
 
   if (enemy.stateTimer <= 0) {
-    const nextState = selectNextAIState(enemy, dist, 1);
+    const nextState = selectNextAIState(enemy, dist, targetHpRatio);
     if (nextState !== enemy.aiState) {
       enemy.aiState = nextState;
       if (nextState === 'evade' || nextState === 'regroup') {
@@ -591,7 +695,19 @@ export function stepEnemyAI(
     enemy.stateTimer = enemy.aiState === 'attack' ? 3.0 : enemy.aiState === 'evade' ? 2.2 : 1.7;
   }
 
-  if (enemy.maneuverTimer <= 0 || missileThreatPos) {
+  // Disengage if severely energy-disadvantaged and damaged
+  if (
+    !enemy.isFriendly &&
+    enemy.archetype !== 'guardian' &&
+    enemy.archetype !== 'boss_archon' &&
+    energyDiff < -320 &&
+    enemy.hp / Math.max(enemy.maxHp, 1) < 0.45 &&
+    !missileThreatPos
+  ) {
+    enemy.aiState = 'retreat';
+    enemy.maneuver = 'disengage';
+    enemy.maneuverTimer = 2.0;
+  } else if (enemy.maneuverTimer <= 0 || missileThreatPos) {
     enemy.maneuver = selectManeuver(
       enemy,
       dist,
@@ -604,14 +720,14 @@ export function stepEnemyAI(
     if (enemy.maneuver === 'scissors') enemy.orbitDir *= -1;
   }
 
-  // Compute maneuver-specific waypoint goal
+  // Compute maneuver-specific waypoint goal using real relative geometry (closure, aspect, side axis)
   const toTarget = vecNormalize({ x: activeGoalTarget.x - enemy.position.x, y: activeGoalTarget.y - enemy.position.y, z: activeGoalTarget.z - enemy.position.z });
   const sideAxis = vecNormalize(vecCross({ x: toTarget.x, y: 0, z: toTarget.z }, { x: 0, y: 1, z: 0 }));
-  const leadTime = clamp(dist / 420, 0.12, 1.35);
+  const closureTimeScale = enemy.closureRate > 40 ? clamp(dist / Math.max(enemy.closureRate, 120), 0.15, 1.1) : clamp(dist / 420, 0.15, 1.35);
   const leadPt: Vec3 = {
-    x: activeGoalTarget.x + targetVel.x * leadTime * 0.65,
-    y: activeGoalTarget.y + targetVel.y * leadTime * 0.45,
-    z: activeGoalTarget.z + targetVel.z * leadTime * 0.65,
+    x: activeGoalTarget.x + targetVel.x * closureTimeScale * 0.65,
+    y: activeGoalTarget.y + targetVel.y * closureTimeScale * 0.45,
+    z: activeGoalTarget.z + targetVel.z * closureTimeScale * 0.65,
   };
 
   let goal: Vec3;
@@ -740,7 +856,7 @@ export function stepEnemyAI(
   goal.y = clamp(goal.y + sepY, 200, 1750);
   goal.z += sepZ;
 
-  // Aerodynamic turning with bank roll visual & velocity vector inertia
+  // Shared aerodynamic force dynamics (lift, drag, density, stall, sideslip, gravity & turn energy bleed)
   const spec = ENEMY_SPECS[enemy.archetype];
   const fwd = getAircraftForward(enemy.quaternion);
   const desiredDir = vecNormalize({
@@ -751,52 +867,137 @@ export function stepEnemyAI(
   const dot = clamp(vecDot(fwd, desiredDir), -1, 1);
   const angle = Math.acos(dot);
   let turnApplied = 0;
+  const rho = computeAirDensity(enemy.position.y, options.airDensityMult ?? 1.0);
+  const speedBefore = Math.max(24, Math.hypot(enemy.velocity.x, enemy.velocity.y, enemy.velocity.z));
+  const qDynPre = 0.5 * rho * speedBefore * speedBefore;
+  const controlAuthority = clamp((speedBefore / Math.max(spec.stallSpeed, 40)) ** 0.7, 0.48, 1.18);
+  const stallTurnPenalty = enemy.stalling ? 0.52 : 1.0;
+
   if (angle > 0.002) {
     const axisRaw = vecCross(fwd, desiredDir);
     const axisLen = vecLength(axisRaw);
     if (axisLen > 1e-4) {
       const axis = { x: axisRaw.x / axisLen, y: axisRaw.y / axisLen, z: axisRaw.z / axisLen };
       const phaseBoost = enemy.archetype === 'boss_archon' && enemy.bossPhase === 3 ? 1.25 : 1.0;
-      const speedAuthority = clamp(enemy.speed / Math.max(enemy.minSpeed, 40), 0.72, 1.15);
-      turnApplied = Math.min(angle, enemy.turnRate * phaseBoost * speedAuthority * dt);
+      const desiredRate = Math.min(angle / Math.max(dt, 0.001), enemy.turnRate * phaseBoost * controlAuthority * stallTurnPenalty);
+      turnApplied = desiredRate * dt;
       enemy.quaternion = quatNormalize(quatMultiply(quatFromAxisAngle(axis, turnApplied), enemy.quaternion));
+      enemy.angularVelocity = {
+        x: axis.x * desiredRate,
+        y: axis.y * desiredRate,
+        z: axis.z * desiredRate,
+      };
     }
+  } else {
+    enemy.angularVelocity = { x: 0, y: 0, z: 0 };
   }
 
-  // Induced drag & gravity energy exchange inside simplified aerodynamic step
   const newFwd = getAircraftForward(enemy.quaternion);
+  const newUp = getAircraftUp(enemy.quaternion);
   const newRight = getAircraftRight(enemy.quaternion);
   const turnDemand = turnApplied / Math.max(dt, 0.001);
-  const thrustTarget =
+
+  // Decompose velocity into body frame to compute true AoA & sideslip
+  const localVel = inverseRotateVecByQuat(enemy.velocity, enemy.quaternion);
+  const forwardAir = Math.max(-localVel.z, 1);
+  const aoaRad = clamp(Math.atan2(-localVel.y, Math.max(forwardAir, 14)), -0.58, 0.68);
+  const sideslipRad = clamp(Math.atan2(localVel.x, Math.max(forwardAir, 14)), -0.45, 0.45);
+  const aoaDeg = (aoaRad * 180) / Math.PI;
+  const sideslipDeg = (sideslipRad * 180) / Math.PI;
+
+  const aeroParams = {
+    ...DEFAULT_FLIGHT_PARAMS,
+    mass: spec.mass,
+    maxThrust: spec.maxThrust,
+    wingArea: spec.wingArea,
+    baseDragCoeff: spec.baseDragCoeff,
+    inducedDragFactor: spec.inducedDragFactor,
+    stallAoADeg: spec.stallAoADeg,
+    stallSpeed: spec.stallSpeed,
+    maxG: spec.maxG,
+    maxSpeed: spec.maxSpeed,
+    overspeedDragStart: spec.maxSpeed * 0.9,
+  };
+
+  // Lift & drag from shared coefficient curves + turn-induced load factor bleed (coupled consistently)
+  const { cl, stallFactor } = computeLiftCoefficient(aoaRad, aeroParams);
+  const turnClBoost = clamp(turnDemand * 0.55, 0, 0.9);
+  const effectiveCl = clamp(
+    cl + Math.sign(cl || 1) * turnClBoost * 0.45,
+    -aeroParams.maxCL,
+    aeroParams.maxCL
+  );
+  const cd = computeDragCoefficient(
+    effectiveCl,
+    stallFactor,
+    speedBefore,
+    enemy.maneuver === 'lag_pursuit' && enemy.closureRate > 60,
+    aeroParams
+  );
+
+  const velDir = vecNormalize(enemy.velocity);
+  const liftMag = clamp(qDynPre * spec.wingArea * effectiveCl, -spec.mass * GRAVITY * 3, spec.mass * GRAVITY * spec.maxG);
+  const dragMag = qDynPre * spec.wingArea * cd;
+  const rawLiftDir = {
+    x: newUp.x - velDir.x * vecDot(newUp, velDir),
+    y: newUp.y - velDir.y * vecDot(newUp, velDir),
+    z: newUp.z - velDir.z * vecDot(newUp, velDir),
+  };
+  const liftDir = vecLength(rawLiftDir) > 1e-4 ? vecNormalize(rawLiftDir) : newUp;
+
+  // Lateral keel weathercock restoring force + thrust demand scaled by maneuver
+  const sideForceMag = -qDynPre * spec.wingArea * 0.48 * sideslipRad;
+  const throttleCmd =
     enemy.maneuver === 'missile_evade' || enemy.maneuver === 'break_turn' || enemy.maneuver === 'disengage'
-      ? spec.accel * 1.18
-      : enemy.maneuver === 'high_yo_yo'
-        ? spec.accel * 1.08
-        : spec.accel * 0.85;
-  const inducedDrag = turnDemand * turnDemand * 3.8;
-  const parasiteDrag = spec.drag * enemy.speed * enemy.speed;
-  const gravityComp = -9.81 * newFwd.y * 0.65;
-  const netAccel = thrustTarget - parasiteDrag - inducedDrag + gravityComp;
+      ? 1.18
+      : enemy.maneuver === 'high_yo_yo' || enemy.maneuver === 'formation'
+        ? 1.04
+        : enemy.maneuver === 'lag_pursuit' && enemy.closureRate > 55
+          ? 0.45
+          : 0.88;
+  const densityThrustFactor = clamp(0.68 + 0.32 * (rho / 1.225), 0.65, 1.05);
+  const thrustMag = spec.maxThrust * throttleCmd * densityThrustFactor;
 
-  enemy.speed = clamp(enemy.speed + netAccel * dt, enemy.minSpeed, enemy.maxSpeed);
+  // Gentle auto-trim lift keep heavy bombers/interceptors from sinking unnaturally during level cruise
+  const trimLift = Math.max(0, spec.mass * GRAVITY * newUp.y - liftMag) * 0.72;
+  const invMass = 1 / spec.mass;
+  const fx = newFwd.x * thrustMag - velDir.x * dragMag + liftDir.x * (liftMag + trimLift) + newRight.x * sideForceMag;
+  const fy = newFwd.y * thrustMag - velDir.y * dragMag + liftDir.y * (liftMag + trimLift) + newRight.y * sideForceMag - spec.mass * GRAVITY;
+  const fz = newFwd.z * thrustMag - velDir.z * dragMag + liftDir.z * (liftMag + trimLift) + newRight.z * sideForceMag;
 
-  // Velocity trails behind nose direction organically rather than snapping instantaneously
-  const liftCohesion = 1 - Math.exp(-(enemy.archetype === 'guardian' || enemy.archetype === 'boss_archon' ? 2.4 : 4.2) * dt);
-  const targetVx = newFwd.x * enemy.speed;
-  const targetVy = newFwd.y * enemy.speed;
-  const targetVz = newFwd.z * enemy.speed;
-  enemy.velocity.x += (targetVx - enemy.velocity.x) * liftCohesion;
-  enemy.velocity.y += (targetVy - enemy.velocity.y) * liftCohesion;
-  enemy.velocity.z += (targetVz - enemy.velocity.z) * liftCohesion;
+  let vx = enemy.velocity.x + fx * invMass * dt;
+  let vy = enemy.velocity.y + fy * invMass * dt;
+  let vz = enemy.velocity.z + fz * invMass * dt;
+
+  // Mild wing-alignment cohesion keeps flight paths sharp without erasing sideslip or inertia
+  const rawSpd = Math.hypot(vx, vy, vz);
+  const clampedSpd = clamp(rawSpd, spec.minSpeed, spec.maxSpeed);
+  if (rawSpd > 0.01 && Math.abs(rawSpd - clampedSpd) > 0.01) {
+    const s = clampedSpd / rawSpd;
+    vx *= s;
+    vy *= s;
+    vz *= s;
+  }
+  const cohesion = 1 - Math.exp(-(enemy.archetype === 'guardian' || enemy.archetype === 'boss_archon' ? 1.4 : 2.3) * dt);
+  vx += (newFwd.x * clampedSpd - vx) * cohesion;
+  vy += (newFwd.y * clampedSpd - vy) * cohesion;
+  vz += (newFwd.z * clampedSpd - vz) * cohesion;
+
+  enemy.velocity.x = vx;
+  enemy.velocity.y = vy;
+  enemy.velocity.z = vz;
+  enemy.speed = Math.hypot(vx, vy, vz);
 
   enemy.position.x += enemy.velocity.x * dt;
   enemy.position.y = clamp(enemy.position.y + enemy.velocity.y * dt, 180, 1850);
   enemy.position.z += enemy.velocity.z * dt;
 
-  // Approximate telemetry for HUD & testing
-  const slip = vecDot(vecNormalize(enemy.velocity), newRight);
-  enemy.aoaDeg = clamp((Math.acos(clamp(vecDot(vecNormalize(enemy.velocity), newFwd), -1, 1)) * 180) / Math.PI, 0, 28);
-  enemy.gLoad = clamp(1 + (turnDemand * enemy.speed) / 9.81 * 0.16 + Math.abs(slip) * 1.4, 0.5, 9.0);
+  // True stall flag, AoA, sideslip & normal G-load telemetry
+  enemy.aoaDeg = aoaDeg;
+  enemy.sideslipDeg = sideslipDeg;
+  enemy.stalling = enemy.speed < spec.stallSpeed || (Math.abs(aoaDeg) > spec.stallAoADeg && enemy.speed < spec.maxSpeed * 0.72);
+  const normalG = 1 + (turnDemand * enemy.speed) / GRAVITY * 0.19 + Math.abs(sideslipRad) * 1.1;
+  enemy.gLoad = clamp(enemy.gLoad + (normalG - enemy.gLoad) * Math.min(1, dt * 8), 0.5, spec.maxG);
 
   // Telegraph & weapons firing logic
   const aimDot = vecDot(newFwd, toTarget);

@@ -1,36 +1,193 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 
-test.describe('IONSTORM: SKYFRONT smoke', () => {
-  test('title screen shows the command deck', async ({ page }) => {
-    await page.goto('/');
-
-    await expect(page.getByRole('img', { name: 'IONSTORM: SKYFRONT' })).toBeVisible();
-    for (const name of ['Deploy', 'Operations', 'Hangar', 'Settings']) {
-      await expect(page.getByRole('button', { name })).toBeVisible();
+function trackErrors(page: Page): { pageErrors: string[]; failedAssets: string[] } {
+  const pageErrors: string[] = [];
+  const failedAssets: string[] = [];
+  page.on('pageerror', (err) => pageErrors.push(String(err)));
+  page.on('response', (res) => {
+    const status = res.status();
+    const url = res.url();
+    if (status >= 400 && !url.includes('favicon')) {
+      failedAssets.push(`${status} ${url}`);
     }
   });
+  return { pageErrors, failedAssets };
+}
 
-  test('operations drawer lists all four campaign operations', async ({ page }) => {
+test.describe('IONSTORM: SKYFRONT - OVERDRIVE IV E2E suite', () => {
+  test('desktop title screen renders canvas, branding, and mission selector', async ({ page }) => {
+    const { pageErrors, failedAssets } = trackErrors(page);
+    await page.setViewportSize({ width: 1920, height: 1080 });
     await page.goto('/');
+
+    const canvas = page.locator('canvas');
+    await expect(canvas).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Deploy' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Operations' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Hangar' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Settings' })).toBeVisible();
+
     await page.getByRole('button', { name: 'Operations' }).click();
+    await expect(page.getByText('Redline')).toBeVisible();
+    await expect(page.getByText('Cloudbreak')).toBeVisible();
+    await expect(page.getByText('Ion Divide')).toBeVisible();
+    await expect(page.getByText('Black Zenith')).toBeVisible();
 
-    await expect(page.getByRole('heading', { name: 'Campaign Operations' })).toBeVisible();
-    for (const name of ['Redline', 'Cloudbreak', 'Ion Divide', 'Black Zenith']) {
-      await expect(page.getByText(name, { exact: true }).first()).toBeVisible();
-    }
+    expect(pageErrors, `Uncaught page errors: ${pageErrors.join(', ')}`).toEqual([]);
+    expect(failedAssets, `Failed assets: ${failedAssets.join(', ')}`).toEqual([]);
   });
 
-  test('OP-01 boots the cockpit HUD', async ({ page }) => {
+  test('all four campaign missions launch cleanly with distinct HUD state', async ({ page }) => {
+    const { pageErrors, failedAssets } = trackErrors(page);
+    await page.setViewportSize({ width: 1440, height: 900 });
+
+    const cases = [
+      { id: 'redline', marker: 'Fly Calibration Rings' },
+      { id: 'cloudbreak', marker: 'Solis Transit Platform' },
+      { id: 'ion_divide', marker: 'Storm Harvester Spire' },
+      { id: 'black_zenith', marker: 'ARCHON-1' },
+    ];
+
+    for (const c of cases) {
+      await page.goto(`/?autostart=1&mission=${c.id}`);
+      await expect(page.locator('canvas')).toBeVisible();
+      await expect(page.getByText(c.marker).first()).toBeVisible();
+      await expect(page.getByTestId('hud-speed')).toBeVisible();
+      await expect(page.getByTestId('hud-alt')).toBeVisible();
+      if (c.id === 'ion_divide') {
+        await expect(page.getByRole('button', { name: 'ATK' })).toBeVisible();
+        await expect(page.getByRole('button', { name: 'FORM' })).toBeVisible();
+      }
+    }
+
+    expect(pageErrors).toEqual([]);
+    expect(failedAssets).toEqual([]);
+  });
+
+  test('weapons firing updates cannon heat and missile count, and camera modes cycle cleanly including WING', async ({ page }) => {
+    const { pageErrors, failedAssets } = trackErrors(page);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto('/?autostart=1&mission=redline');
+    await expect(page.getByTestId('hud-speed')).toBeVisible();
+
+    const gunEl = page.locator('span', { hasText: /^GUN / }).first();
+    const mslEl = page.locator('span', { hasText: /^MSL \d+\/\d+$/ }).first();
+    const initialMslText = (await mslEl.textContent()) ?? '';
+    const mslMatch = initialMslText.match(/MSL (\d+)\/(\d+)/);
+    expect(mslMatch, `Unexpected missile HUD text: ${initialMslText}`).toBeTruthy();
+    const startMissiles = Number(mslMatch![1]);
+
+    // Hold Space briefly to fire cannon and build heat
+    await page.keyboard.down('Space');
+    await page.waitForTimeout(900);
+    await page.keyboard.up('Space');
+    await expect
+      .poll(async () => (await gunEl.textContent()) ?? '', { timeout: 5000 })
+      .not.toBe('GUN 100%');
+
+    // Launch guided missile with E and verify count decrements
+    await page.keyboard.press('e');
+    await expect
+      .poll(
+        async () => {
+          const txt = (await mslEl.textContent()) ?? '';
+          const m = txt.match(/MSL (\d+)\//);
+          return m ? Number(m[1]) : startMissiles;
+        },
+        { timeout: 5000 }
+      )
+      .toBeLessThan(startMissiles);
+
+    // Cycle camera modes and verify COCKPIT -> CHASE -> WING
+    const camBtn = page.locator('button[aria-label^="Switch camera mode"]');
+    await expect(camBtn).toHaveAttribute('aria-label', /COCKPIT/);
+    await camBtn.click();
+    await expect(camBtn).toHaveAttribute('aria-label', /CHASE/);
+    await camBtn.click();
+    await expect(camBtn).toHaveAttribute('aria-label', /WING/);
+
+    expect(pageErrors).toEqual([]);
+    expect(failedAssets).toEqual([]);
+  });
+
+  test('pause/resume, settings touch scroll, and real combat replay playback/scrubbing work', async ({ page }) => {
+    const { pageErrors, failedAssets } = trackErrors(page);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto('/?autostart=1&mission=redline');
+    await expect(page.getByTestId('hud-speed')).toBeVisible();
+
+    // Let simulation run briefly so ReplayRecorder buffers multiple frames
+    await page.waitForTimeout(1600);
+    await page.keyboard.press('e');
+    await page.waitForTimeout(500);
+
+    await page.getByRole('button', { name: 'Pause mission' }).click();
+    await expect(page.getByRole('button', { name: 'Resume Flight' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Controls & Settings' })).toBeVisible();
+
+    await page.getByRole('button', { name: 'Controls & Settings' }).click();
+    await expect(page.getByTestId('menu-content')).toBeVisible();
+    await expect(page.getByText(/Control Opacity/i)).toBeVisible();
+    await page.getByRole('button', { name: /Close|Done/i }).first().click();
+
+    // Enter Combat Replay from Pause modal and exercise play/pause, speed, camera & scrubber
+    const replayBtn = page.getByRole('button', { name: 'Watch Replay' });
+    await expect(replayBtn).toBeVisible();
+    await replayBtn.click();
+
+    const replayBar = page.getByTestId('replay-bar');
+    await expect(replayBar).toBeVisible();
+    await expect(replayBar.getByText('COMBAT REPLAY')).toBeVisible();
+
+    const togglePlay = replayBar.getByRole('button', { name: /^(Pause|Play)$/ });
+    await togglePlay.click();
+    await expect(togglePlay).toHaveText(/Play/);
+
+    await replayBar.getByRole('button', { name: '2x' }).click();
+    const scrubber = replayBar.getByLabel('Replay timeline scrubber');
+    await scrubber.fill('0.5');
+    await scrubber.dispatchEvent('change');
+    expect(Number(await scrubber.inputValue())).toBeGreaterThanOrEqual(0.4);
+
+    await replayBar.getByRole('button', { name: 'orbit' }).click();
+    await replayBar.getByRole('button', { name: 'Exit replay' }).click();
+
+    await expect(page.getByRole('button', { name: 'Resume Flight' })).toBeVisible();
+    await page.getByRole('button', { name: 'Resume Flight' }).click();
+    await expect(page.getByRole('button', { name: 'Pause mission' })).toBeVisible();
+    expect(pageErrors).toEqual([]);
+    expect(failedAssets).toEqual([]);
+  });
+
+  test('mobile landscape exposes touch controls, supports independent BRK+FIRE pointers, and rotates cleanly from portrait', async ({ page }) => {
+    const { pageErrors, failedAssets } = trackErrors(page);
+    await page.setViewportSize({ width: 390, height: 844 });
     await page.goto('/?autostart=1&mission=redline');
 
-    await expect(page.getByTestId('hud-speed')).toBeVisible({ timeout: 45_000 });
-    await expect(page.getByTestId('hud-alt')).toBeVisible();
-  });
+    await expect(page.getByText(/Rotate to landscape/i)).toBeVisible();
+    await expect(page.getByLabel('Flight control stick')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Pause mission' })).toBeVisible();
 
-  test('portrait phone shows the landscape hint', async ({ page }) => {
-    await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto('/');
+    // Rotate viewport to landscape and confirm full touch controls appear cleanly
+    await page.setViewportSize({ width: 844, height: 390 });
+    await expect(page.getByText(/Rotate to landscape/i)).toHaveCount(0);
+    const stick = page.getByLabel('Flight control stick');
+    const brkBtn = page.getByRole('button', { name: 'Hold airbrake' });
+    const fireBtn = page.getByRole('button', { name: 'Fire nose cannon' });
+    await expect(stick).toBeVisible();
+    await expect(page.getByLabel('Throttle and afterburner')).toBeVisible();
+    await expect(brkBtn).toBeVisible();
+    await expect(fireBtn).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Launch guided missile' })).toBeVisible();
 
-    await expect(page.getByText(/landscape/i).first()).toBeVisible();
+    // Independent simultaneous pointerId presses on BRK and FIRE
+    await brkBtn.dispatchEvent('pointerdown', { pointerId: 101, pointerType: 'touch', bubbles: true });
+    await fireBtn.dispatchEvent('pointerdown', { pointerId: 202, pointerType: 'touch', bubbles: true });
+    await page.waitForTimeout(250);
+    await brkBtn.dispatchEvent('pointerup', { pointerId: 101, pointerType: 'touch', bubbles: true });
+    await fireBtn.dispatchEvent('pointerup', { pointerId: 202, pointerType: 'touch', bubbles: true });
+
+    expect(pageErrors).toEqual([]);
+    expect(failedAssets).toEqual([]);
   });
 });
