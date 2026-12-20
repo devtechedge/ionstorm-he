@@ -1,0 +1,64 @@
+# IONSTORM: SKYFRONT
+
+**Own the storm. Break the formation.**
+
+A mobile-first, first-person 3D fighter-jet combat game and installable PWA built with Next.js 15, React 19, TypeScript, Three.js, Zustand and procedural Web Audio. Fly the VX-9 Wraith through four campaign operations above the Veyra Expanse against six enemy archetypes and the multi-phase Archon-IX Dreadwing.
+
+[![Live Demo](https://img.shields.io/badge/live_demo-play_now-f5a524?style=for-the-badge)](https://ionstorm-air-combat-devtechedge1.vercel.app)
+[![CI](https://github.com/devtechedge/ionstorm-he/actions/workflows/ci.yml/badge.svg)](https://github.com/devtechedge/ionstorm-he/actions/workflows/ci.yml)
+![Next.js 15](https://img.shields.io/badge/Next.js-15-000000?logo=nextdotjs)
+![TypeScript](https://img.shields.io/badge/TypeScript-5.9-3178c6?logo=typescript&logoColor=white)
+![Three.js](https://img.shields.io/badge/Three.js-WebGL-000000?logo=three.js&logoColor=white)
+![License: MIT](https://img.shields.io/badge/license-MIT-22c55e)
+
+## Live Demo
+
+**https://ionstorm-air-combat-devtechedge1.vercel.app**
+
+> Runs entirely in the browser with no backend. Pilot progression, credits and hangar upgrades live in `localStorage` on your device, so they survive reloads but reset when site data is cleared. Play in landscape: touch, keyboard/mouse and gamepad are all supported.
+
+## Screenshots
+
+| Title screen | Cockpit HUD |
+| --- | --- |
+| ![Title screen](docs/screenshots/01-title-screen.png) | ![Cockpit HUD](docs/screenshots/02-cockpit-hud.png) |
+
+| Campaign operations | Hangar loadout |
+| --- | --- |
+| ![Operations](docs/screenshots/03-operations.png) | ![Hangar](docs/screenshots/04-hangar.png) |
+
+![Wing camera over the Veyra Expanse](docs/screenshots/05-wing-view.png)
+
+## Features
+
+- **VX-9 Wraith Interceptor and live cockpit MFDs:** Sculpted procedural airframe (chines, pitot nose, dorsal blade, canopy bow arch, pylons, nav strobes, exhaust rings) with first-person cockpit instrumentation and live-updating canvas MFDs (radar and RWR arcs, artificial horizon with G/AoA/Mach, and system gauges).
+- **Shared simplified aerodynamic force model:** Deterministic fixed-timestep (`1/60s`) physics with altitude-varying air density, dynamic pressure, angle of attack, lift curve with stall separation, parasite/induced/airbrake/wave drag, gravity, per-axis rotational inertia and damping, wind/turbulence, energy retention, overspeed envelope, and interpolated rendering between simulation steps. Enemy aircraft share the same aerodynamic foundation with archetype-specific mass, thrust, wing area, drag, stall speed and G limits. (An accessible simplified model tuned for high-speed mobile dogfighting, not full 6-DOF CFD.)
+- **True Pro-Nav missiles, RWR and quaternion-rotated OBB collisions:** Proportional Navigation guidance with boost/sustain/coast phases, seeker gimbal and range loss, seeded-RNG flare decoy spoof probability, directional RWR threat arcs, swept quaternion-rotated OBB slab-intersection hitboxes for boss and guardian sub-systems, and oriented plane-crossing checks for relay rings and extraction gates.
+- **Tactical BFM AI and five wingman commands:** Six enemy archetypes plus **Archon-IX Dreadwing** (3 phases with destructible shield generators and a power relay that measurably affect shield regen and fire cadence). AI computes closure rate, aspect angle, energy, sideslip and stall limits alongside BFM maneuvers (`pure_pursuit`, `lead_pursuit`, `lag_pursuit`, `high_yo_yo`, `low_yo_yo`, `break_turn`, `scissors`, `bracket`, `missile_evade`), sensor memory (`trackQuality`), real `targetHpRatio` evaluation and countermeasures. Wingman **Viper-2** responds to `ATK`, `CVR`, `FREE`, `FORM` and `DEF` commands (`1`-`5` or the HUD bar).
+- **Four distinct campaign operations and a mission director:**
+  1. **OP-01 Redline:** Training sortie with skyway arches, calibration rings, first dogfight and extraction gate.
+  2. **OP-02 Cloudbreak:** Defend the Solis Transit Platform amid rain-curtain squall shafts and lightning telegraphs.
+  3. **OP-03 Ion Divide:** Fly with wingman Viper-2 beneath an overhead collector halo ring and conduit struts to destroy the Storm Harvester Spire.
+  4. **OP-04 Black Zenith:** High-altitude thinner-air engagement beneath a 220-star zenith field and lift-tether trusses against Archon-IX Dreadwing.
+- **Faithful bounded combat replay:** A memory-bounded 30-second (`450`-frame at 15 Hz) ring buffer that independently reconstructs the player (including rudder yaw), enemies (including destroyed boss components, boss phase, cloak and KO timers), wingman, missiles, projectiles and structures without reading live simulation state, with play/pause, a timeline scrubber, clickable combat event markers, variable playback speed (`0.25x`-`2x`) and `chase` / `cockpit` / `orbit` replay cameras.
+- **Mobile-native touch and desktop controls:** Independent multi-touch pointers, adjustable control opacity, airbrake hold (`BRK`), portrait rotate-to-landscape guard during active combat, iOS gyroscope permission handling, Gamepad API, keyboard/mouse, and offline-capable versioned `localStorage` pilot progression (`schemaVersion: 2`).
+- **No asset pipeline:** Every model, texture, MFD display and sound is generated at runtime from Three.js primitives, canvas textures and the Web Audio API.
+
+## Controls
+
+| Action | Touch (landscape) | Keyboard / Mouse |
+| --- | --- | --- |
+| Pitch / bank roll | Left virtual stick | `W/A/S/D` or arrow keys |
+| Rudder yaw | Coordinated turn assist | `Z` / `X` |
+| Throttle / afterburner | Left vertical rail (`AB` detent) | `+` / `-` or `Shift` (afterburner) |
+| Airbrake | `BRK` button | `Ctrl` or `B` |
+| Nose cannon | `FIRE` button | `Space` or left click |
+| Guided missile | `MSL` button | `E` or right click |
+| Charged ion pulse | `ION` button | `Q` |
+| Decoy flares | `FLR` button | `F` |
+| Shield burst | `SHD` button | `C` |
+| Wingman command | `ATK`/`CVR`/`FREE`/`FORM`/`DEF` bar | `1`-`5` |
+| Cycle target | `TGT` button or tap radar | `T` or `Tab` |
+| Camera mode | Top-right camera button (`cockpit`/`chase`/`wing`/`orbit`) | `V` |
+| Mute / pause | Top-right utility icons | `M` / `Esc` or `P` |
+
