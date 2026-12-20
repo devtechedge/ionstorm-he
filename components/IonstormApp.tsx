@@ -1,0 +1,397 @@
+'use client';
+
+import { useCallback, useEffect, useRef } from 'react';
+import { Play, RotateCcw } from 'lucide-react';
+import { FlightHud } from './FlightHud';
+import { MenuDrawers } from './MenuDrawers';
+import { PWAInstallButton } from './PWAInstallButton';
+import { DebriefModal, PauseModal } from './StatusModals';
+import { TouchControls } from './TouchControls';
+import { IonstormEngine } from '@/src/game/engine';
+import { getMissionById } from '@/src/game/missions';
+import { useGameStore } from '@/src/game/store';
+import type { CameraMode, MissionId } from '@/src/game/types';
+
+export function IonstormApp() {
+  const mountRef = useRef<HTMLDivElement>(null);
+  const engineRef = useRef<IonstormEngine | null>(null);
+
+  const gameState = useGameStore((s) => s.gameState);
+  const menuTab = useGameStore((s) => s.menuTab);
+  const menuOpen = useGameStore((s) => s.menuOpen);
+  const selectedMissionId = useGameStore((s) => s.selectedMissionId);
+  const profile = useGameStore((s) => s.profile);
+  const hud = useGameStore((s) => s.hud);
+  const debrief = useGameStore((s) => s.debrief);
+  const webglLost = useGameStore((s) => s.webglLost);
+  const webglUnavailable = useGameStore((s) => s.webglUnavailable);
+
+  const hydrateProfile = useGameStore((s) => s.hydrateProfile);
+  const setGameState = useGameStore((s) => s.setGameState);
+  const setMenuTab = useGameStore((s) => s.setMenuTab);
+  const setMenuOpen = useGameStore((s) => s.setMenuOpen);
+  const selectMission = useGameStore((s) => s.selectMission);
+  const updateSettings = useGameStore((s) => s.updateSettings);
+  const setCameraMode = useGameStore((s) => s.setCameraMode);
+  const buyOrEquipUpgrade = useGameStore((s) => s.buyOrEquipUpgrade);
+  const unequipSlot = useGameStore((s) => s.unequipSlot);
+  const setCallsign = useGameStore((s) => s.setCallsign);
+  const recordDebrief = useGameStore((s) => s.recordDebrief);
+  const setHud = useGameStore((s) => s.setHud);
+  const clearDebrief = useGameStore((s) => s.clearDebrief);
+  const setWebglStatus = useGameStore((s) => s.setWebglStatus);
+  const resetProgress = useGameStore((s) => s.resetProgress);
+
+  const launchMission = useCallback(
+    (missionId: MissionId) => {
+      selectMission(missionId);
+      setMenuOpen(false);
+      clearDebrief();
+      setGameState('playing');
+      if (document.activeElement instanceof HTMLElement) {
+        document.activeElement.blur();
+      }
+      // Attempt landscape lock on mobile browsers that allow it (graceful no-op otherwise)
+      try {
+        const orientation = window.screen?.orientation as ScreenOrientation & {
+          lock?: (mode: string) => Promise<void>;
+        };
+        if (window.matchMedia('(pointer: coarse)').matches && orientation?.lock) {
+          void orientation.lock('landscape').catch(() => undefined);
+        }
+      } catch {
+        // Gracefully continue if browser refuses lock
+      }
+      engineRef.current?.startMission(missionId);
+    },
+    [clearDebrief, selectMission, setGameState, setMenuOpen]
+  );
+
+  const handlePauseToggle = useCallback(() => {
+    const cur = useGameStore.getState().gameState;
+    if (cur === 'playing') {
+      setGameState('paused');
+      engineRef.current?.setMode('paused');
+    } else if (cur === 'paused') {
+      setMenuOpen(false);
+      setGameState('playing');
+      engineRef.current?.setMode('playing');
+    }
+  }, [setGameState, setMenuOpen]);
+
+  const handleReturnToTitle = useCallback(() => {
+    setMenuOpen(false);
+    clearDebrief();
+    setGameState('title');
+    engineRef.current?.setMode('title');
+    engineRef.current?.previewMission(useGameStore.getState().selectedMissionId);
+  }, [clearDebrief, setGameState, setMenuOpen]);
+
+  const handleCycleCamera = useCallback(() => {
+    const order: CameraMode[] = ['cockpit', 'chase', 'wing', 'tactical', 'replay'];
+    const cur = useGameStore.getState().profile.settings.cameraMode;
+    const next = order[(order.indexOf(cur) + 1) % order.length];
+    setCameraMode(next);
+  }, [setCameraMode]);
+
+  const handleToggleMute = useCallback(() => {
+    const cur = useGameStore.getState().profile.settings.muted;
+    updateSettings({ muted: !cur });
+  }, [updateSettings]);
+
+  // Mount Three.js engine once
+  useEffect(() => {
+    hydrateProfile();
+    const initialProfile = useGameStore.getState().profile;
+
+    if ('serviceWorker' in navigator && process.env.NODE_ENV === 'production') {
+      navigator.serviceWorker.register('/sw.js').catch(() => undefined);
+    }
+
+    const container = mountRef.current;
+    if (!container) return;
+
+    const engine = new IonstormEngine(container, initialProfile, {
+      onHudUpdate: (snapshot) => setHud(snapshot),
+      onGameOver: (summary, creditsEarned) => {
+        recordDebrief(summary, creditsEarned);
+        setGameState('gameover');
+      },
+      onWebglStatus: (lost, unavailable) => setWebglStatus(lost, unavailable),
+      onPauseRequest: () => handlePauseToggle(),
+      onCameraCycle: (mode) => setCameraMode(mode),
+      onMuteToggle: () => handleToggleMute(),
+    });
+    engineRef.current = engine;
+
+    // Support ?autostart=1 to jump directly into cockpit flight
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('autostart') === '1') {
+      const mParam = params.get('mission') as MissionId | null;
+      const startId: MissionId =
+        mParam && ['redline', 'cloudbreak', 'ion_divide', 'black_zenith'].includes(mParam)
+          ? mParam
+          : 'redline';
+      setTimeout(() => launchMission(startId), 60);
+    }
+
+    return () => {
+      engine.dispose();
+      engineRef.current = null;
+    };
+  }, [
+    handlePauseToggle,
+    handleToggleMute,
+    hydrateProfile,
+    launchMission,
+    recordDebrief,
+    setCameraMode,
+    setGameState,
+    setHud,
+    setWebglStatus,
+  ]);
+
+  // Keep engine synced with profile/settings changes without tearing down WebGL
+  useEffect(() => {
+    engineRef.current?.syncProfile(profile);
+  }, [profile]);
+
+  // Title screen keyboard start shortcut (Enter / Space)
+  useEffect(() => {
+    if (gameState !== 'title' || menuOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.code === 'Enter' || e.code === 'Space') {
+        e.preventDefault();
+        launchMission(selectedMissionId);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [gameState, launchMission, menuOpen, selectedMissionId]);
+
+  const activeMission = getMissionById(selectedMissionId);
+
+  return (
+    <main className="relative h-screen w-screen overflow-hidden bg-[#081221]">
+      {/* Isolated WebGL canvas mount node */}
+      <div
+        ref={mountRef}
+        className="fixed inset-0 z-0"
+        onMouseDown={(e) => {
+          if (gameState !== 'playing') return;
+          engineRef.current?.unlockAudio();
+          if (e.button === 0) engineRef.current?.input.setMouseButtons(true, false);
+          if (e.button === 2) engineRef.current?.input.setMouseButtons(false, true);
+        }}
+        onMouseUp={() => engineRef.current?.input.setMouseButtons(false, false)}
+        onContextMenu={(e) => {
+          if (gameState === 'playing') e.preventDefault();
+        }}
+      />
+
+      {/* WebGL unavailable or lost fallback */}
+      {(webglUnavailable || webglLost) && (
+        <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#081221]/95 p-6 text-center">
+          <h1 className="font-display text-2xl font-bold text-white">
+            {webglUnavailable ? '3D Graphics Unavailable' : 'WebGL Context Interrupted'}
+          </h1>
+          <p className="mt-2 max-w-md text-sm text-slate-300">
+            {webglUnavailable
+              ? 'IONSTORM: SKYFRONT requires WebGL support to render the Veyra Expanse cockpit.'
+              : 'Your graphics driver reset the WebGL context. Reload to resume flight.'}
+          </p>
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            className="mt-5 inline-flex min-h-[44px] items-center gap-2 rounded bg-amber-500 px-5 text-sm font-bold text-slate-950"
+          >
+            <RotateCcw className="h-4 w-4" />
+            Reload Flight Engine
+          </button>
+        </div>
+      )}
+
+      {/* TITLE SCREEN OVERLAY */}
+      {gameState === 'title' && !menuOpen && (
+        <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between safe-pad bg-gradient-to-r from-[#071222]/80 via-[#071222]/32 to-transparent">
+          {/* Minimal Top Row */}
+          <div className="pointer-events-auto flex items-center justify-between gap-4 px-2 pt-2 sm:px-6">
+            <span className="font-mono-hud text-xs tracking-widest text-cyan-200 hud-text-shadow">
+              {profile.callsign} · {profile.credits} CR
+            </span>
+            <div className="flex items-center gap-2">
+              <PWAInstallButton />
+            </div>
+          </div>
+
+          {/* Left-third negative-space title lockup */}
+          <div className="pointer-events-auto max-w-lg px-2 sm:px-8">
+            <svg
+              viewBox="0 0 420 92"
+              className="w-full max-w-[390px] drop-shadow-[0_6px_24px_rgba(0,0,0,0.65)]"
+              role="img"
+              aria-label="IONSTORM: SKYFRONT"
+            >
+              <g fill="none" stroke="#22d3ee" strokeWidth="2.5">
+                <path d="M4 14 L24 14 L34 4" />
+                <path d="M4 82 L146 82" opacity="0.55" />
+              </g>
+              <text
+                x="4"
+                y="50"
+                fill="#f8fafc"
+                fontFamily="var(--font-oxanium), sans-serif"
+                fontSize="44"
+                fontWeight="700"
+                letterSpacing="4"
+              >
+                IONSTORM
+              </text>
+              <text
+                x="6"
+                y="74"
+                fill="#f5a524"
+                fontFamily="var(--font-oxanium), sans-serif"
+                fontSize="18"
+                fontWeight="600"
+                letterSpacing="8.5"
+              >
+                SKYFRONT
+              </text>
+              <path d="M312 18 L398 34 L346 42 L386 64 L322 50 Z" fill="#22d3ee" opacity="0.88" />
+            </svg>
+
+            <p className="mt-2 font-body text-sm text-slate-200 hud-text-shadow sm:text-base">
+              Own the storm. Break the formation.
+            </p>
+            <p className="mt-1 font-mono-hud text-xs text-cyan-200/90 hud-text-shadow">
+              {activeMission.code} · {activeMission.title} · {activeMission.sector}
+            </p>
+
+            <div className="mt-6 grid grid-cols-2 gap-2.5 sm:flex sm:flex-wrap sm:items-center sm:gap-3">
+              <button
+                type="button"
+                data-start="true"
+                onClick={() => launchMission(selectedMissionId)}
+                className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded bg-amber-500 px-6 font-display text-sm font-bold tracking-wider text-slate-950 shadow-lg transition hover:bg-amber-400 active:scale-[0.98]"
+              >
+                <Play className="h-4 w-4 fill-current" />
+                Deploy
+              </button>
+              <button
+                type="button"
+                onClick={() => setMenuTab('operations')}
+                className="inline-flex min-h-[48px] items-center justify-center rounded border border-slate-300/45 bg-[#091629]/80 px-5 font-display text-xs font-semibold tracking-wider text-white hover:bg-[#132948]"
+              >
+                Operations
+              </button>
+              <button
+                type="button"
+                onClick={() => setMenuTab('hangar')}
+                className="inline-flex min-h-[48px] items-center justify-center rounded border border-cyan-300/35 bg-[#091629]/75 px-4 font-display text-xs font-semibold tracking-wider text-cyan-200 hover:bg-[#132948]"
+              >
+                Hangar
+              </button>
+              <button
+                type="button"
+                onClick={() => setMenuTab('settings')}
+                className="inline-flex min-h-[48px] items-center justify-center rounded border border-slate-500/45 bg-[#091629]/70 px-4 font-display text-xs font-semibold tracking-wider text-slate-200 hover:bg-[#132948]"
+              >
+                Settings
+              </button>
+            </div>
+          </div>
+
+          {/* Flat borderless inline control hint */}
+          <div className="px-2 pb-1 text-center font-mono-hud text-[10px] leading-relaxed text-slate-200/85 hud-text-shadow sm:px-8 sm:text-left sm:text-[11px]">
+            <span className="hidden sm:inline">
+              WASD / Arrows Fly · Space Cannon · E Missile · Q Ion · F Flares · T Target · V Camera · Esc Pause
+            </span>
+            <span className="sm:hidden">
+              Touch flight controls active in landscape · Rotate for combat
+            </span>
+          </div>
+        </div>
+      )}
+
+      {/* ACTIVE FLIGHT HUD */}
+      {gameState === 'playing' && hud && (
+        <>
+          <FlightHud
+            hud={hud}
+            muted={profile.settings.muted}
+            onPause={handlePauseToggle}
+            onCycleCamera={handleCycleCamera}
+            onToggleMute={handleToggleMute}
+            onCycleTarget={() => engineRef.current?.input.triggerOneShot('cycle')}
+            onRestart={() => launchMission(selectedMissionId)}
+          />
+          <TouchControls
+            settings={profile.settings}
+            hud={hud}
+            onStickChange={(x, y) => {
+              if (engineRef.current) {
+                engineRef.current.input.touch.stickX = x;
+                engineRef.current.input.touch.stickY = y;
+              }
+            }}
+            onThrottleChange={(val, ab) => {
+              if (engineRef.current) {
+                engineRef.current.input.touch.throttle = val;
+                engineRef.current.input.touch.afterburner = ab;
+              }
+            }}
+            onCannonChange={(firing) => {
+              if (engineRef.current) {
+                engineRef.current.input.touch.fireCannon = firing;
+              }
+            }}
+            onAction={(action) => engineRef.current?.input.triggerOneShot(action)}
+          />
+        </>
+      )}
+
+      {/* PAUSE MODAL */}
+      {gameState === 'paused' && !menuOpen && (
+        <PauseModal
+          missionTitle={`${activeMission.code} — ${activeMission.title}`}
+          onResume={handlePauseToggle}
+          onRestart={() => launchMission(selectedMissionId)}
+          onOpenSettings={() => setMenuTab('settings')}
+          onQuitToTitle={handleReturnToTitle}
+        />
+      )}
+
+      {/* DEBRIEF / GAME OVER MODAL */}
+      {gameState === 'gameover' && debrief && (
+        <DebriefModal
+          debrief={debrief}
+          onRetry={() => launchMission(debrief.missionId)}
+          onNextMission={(id) => launchMission(id)}
+          onReturnTitle={handleReturnToTitle}
+        />
+      )}
+
+      {/* OPERATIONS / HANGAR / RECORDS / SETTINGS DRAWER */}
+      <MenuDrawers
+        open={menuOpen}
+        activeTab={menuTab}
+        profile={profile}
+        selectedMissionId={selectedMissionId}
+        onClose={() => setMenuOpen(false)}
+        onTabChange={(tab) => setMenuTab(tab)}
+        onSelectMission={(id) => {
+          selectMission(id);
+          engineRef.current?.previewMission(id);
+        }}
+        onLaunchMission={launchMission}
+        onUpdateSettings={updateSettings}
+        onBuyOrEquipUpgrade={buyOrEquipUpgrade}
+        onUnequipSlot={unequipSlot}
+        onSetCallsign={setCallsign}
+        onCalibrateGyro={() => engineRef.current?.input.calibrateGyro()}
+        onResetProgress={resetProgress}
+      />
+    </main>
+  );
+}
