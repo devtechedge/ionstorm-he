@@ -61,4 +61,68 @@ A mobile-first, first-person 3D fighter-jet combat game and installable PWA buil
 | Cycle target | `TGT` button or tap radar | `T` or `Tab` |
 | Camera mode | Top-right camera button (`cockpit`/`chase`/`wing`/`orbit`) | `V` |
 | Mute / pause | Top-right utility icons | `M` / `Esc` or `P` |
-
+
+## Stack
+
+| Layer | Technology |
+| --- | --- |
+| Framework | Next.js 15 (App Router) |
+| UI | React 19, Tailwind CSS 4, lucide-react |
+| 3D rendering | Three.js (WebGL) |
+| State | Zustand |
+| Audio | Web Audio API, fully procedural |
+| Language | TypeScript 5.9 |
+| Tests | Bun test runner for simulation units, Playwright for browser smoke |
+
+## Getting started
+
+Requires Node.js 20+ (or Bun) and a browser with WebGL.
+
+```bash
+bun install
+bun run dev        # http://localhost:3000
+```
+
+Other scripts:
+
+```bash
+bun run typecheck  # tsc --noEmit
+bun run lint       # eslint
+bun test           # simulation test suite
+bun run build      # production build
+bun run verify     # typecheck, lint, test and build together
+bun run test:e2e   # Playwright smoke suite
+```
+
+Run `bunx playwright install chromium` once before the e2e suite. `npm install` and `npm run dev` work the same way; `bun.lock` is committed for reproducible installs. GitHub Actions runs the verification pipeline and the Playwright smoke suite on every push and pull request to `main` (`.github/workflows/ci.yml`).
+
+## Security
+
+This is a fully client-side game with no accounts or backend. The threat model and the private reporting route are in [SECURITY.md](SECURITY.md).
+
+## Architecture
+
+```
+src/game/
+  types.ts            Core entity, flight, weapon, AI, mission, replay & HUD types
+  rng.ts              Deterministic Mulberry32 PRNG utilities
+  flight.ts           Simplified aerodynamic force model & quaternion helpers
+  collision.ts        Swept segments, rotated component hitboxes & oriented gate planes
+  weapons.ts          Lead solver, RWR bearings, Pro-Nav missiles & flare probability
+  ai.ts               6 enemy archetypes, Archon-IX boss, BFM maneuvers & wingman AI
+  missionDirector.ts  Wave triggers, objective dependency graph, bonuses & weather
+  missions.ts         All 4 seeded campaign operations
+  environment.ts      Distinct per-mission procedural atmospheres & landmarks
+  replay.ts           Bounded ring-buffer flight & combat recorder
+  profile.ts          Versioned localStorage save migration & trade-off upgrades
+  audio.ts            Procedural Web Audio API synthesizer
+  input.ts            Unified multi-touch, keyboard, mouse, gamepad & iOS gyro hub
+  textures.ts         Procedural CanvasTexture PBR & live cockpit MFD updates
+  models.ts           Composite Three.js VX-9 Wraith, cockpit, boss & structures
+  engine.ts           Three.js renderer, pools, weather/fog, VFX & replay playback
+  store.ts            Zustand UI state & throttled HUD/replay bridge
+```
+
+## License
+
+MIT - see [LICENSE](LICENSE).
