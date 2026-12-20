@@ -5,6 +5,7 @@
 A mobile-first, first-person 3D fighter-jet combat game and installable PWA built with Next.js 15, React 19, TypeScript, Three.js, Zustand and procedural Web Audio. Fly the VX-9 Wraith through four campaign operations above the Veyra Expanse against six enemy archetypes and the multi-phase Archon-IX Dreadwing.
 
 [![Live Demo](https://img.shields.io/badge/live_demo-play_now-f5a524?style=for-the-badge)](https://ionstorm-air-combat-devtechedge1.vercel.app)
+[![CI](https://github.com/devtechedge/ionstorm-he/actions/workflows/ci.yml/badge.svg)](https://github.com/devtechedge/ionstorm-he/actions/workflows/ci.yml)
 ![Next.js 15](https://img.shields.io/badge/Next.js-15-000000?logo=nextdotjs)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5.9-3178c6?logo=typescript&logoColor=white)
 ![Three.js](https://img.shields.io/badge/Three.js-WebGL-000000?logo=three.js&logoColor=white)
