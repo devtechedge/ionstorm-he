@@ -1,10 +1,11 @@
 'use client';
 
-import { useCallback, useEffect, useRef } from 'react';
-import { Play, RotateCcw } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Play, RotateCcw, Smartphone } from 'lucide-react';
 import { FlightHud } from './FlightHud';
 import { MenuDrawers } from './MenuDrawers';
 import { PWAInstallButton } from './PWAInstallButton';
+import { ReplayBar } from './ReplayBar';
 import { DebriefModal, PauseModal } from './StatusModals';
 import { TouchControls } from './TouchControls';
 import { IonstormEngine } from '@/src/game/engine';
@@ -23,8 +24,10 @@ export function IonstormApp() {
   const profile = useGameStore((s) => s.profile);
   const hud = useGameStore((s) => s.hud);
   const debrief = useGameStore((s) => s.debrief);
+  const replay = useGameStore((s) => s.replay);
   const webglLost = useGameStore((s) => s.webglLost);
   const webglUnavailable = useGameStore((s) => s.webglUnavailable);
+  const [isPortraitCombat, setIsPortraitCombat] = useState(false);
 
   const hydrateProfile = useGameStore((s) => s.hydrateProfile);
   const setGameState = useGameStore((s) => s.setGameState);
@@ -38,9 +41,23 @@ export function IonstormApp() {
   const setCallsign = useGameStore((s) => s.setCallsign);
   const recordDebrief = useGameStore((s) => s.recordDebrief);
   const setHud = useGameStore((s) => s.setHud);
+  const setReplayState = useGameStore((s) => s.setReplayState);
   const clearDebrief = useGameStore((s) => s.clearDebrief);
   const setWebglStatus = useGameStore((s) => s.setWebglStatus);
   const resetProgress = useGameStore((s) => s.resetProgress);
+
+  useEffect(() => {
+    const check = () => {
+      const portrait = window.innerHeight > window.innerWidth && window.innerWidth < 680;
+      setIsPortraitCombat(portrait);
+    };
+    const timer = window.setTimeout(check, 0);
+    window.addEventListener('resize', check);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('resize', check);
+    };
+  }, []);
 
   const launchMission = useCallback(
     (missionId: MissionId) => {
@@ -88,7 +105,7 @@ export function IonstormApp() {
   }, [clearDebrief, setGameState, setMenuOpen]);
 
   const handleCycleCamera = useCallback(() => {
-    const order: CameraMode[] = ['cockpit', 'chase', 'wing', 'tactical', 'replay'];
+    const order: CameraMode[] = ['cockpit', 'chase', 'wing', 'tactical', 'orbit'];
     const cur = useGameStore.getState().profile.settings.cameraMode;
     const next = order[(order.indexOf(cur) + 1) % order.length];
     setCameraMode(next);
@@ -113,6 +130,7 @@ export function IonstormApp() {
 
     const engine = new IonstormEngine(container, initialProfile, {
       onHudUpdate: (snapshot) => setHud(snapshot),
+      onReplayState: (rs) => setReplayState(rs),
       onGameOver: (summary, creditsEarned) => {
         recordDebrief(summary, creditsEarned);
         setGameState('gameover');
@@ -148,6 +166,7 @@ export function IonstormApp() {
     setCameraMode,
     setGameState,
     setHud,
+    setReplayState,
     setWebglStatus,
   ]);
 
@@ -176,7 +195,7 @@ export function IonstormApp() {
       {/* Isolated WebGL canvas mount node */}
       <div
         ref={mountRef}
-        className="fixed inset-0 z-0"
+        className={`fixed inset-0 z-0 ${gameState === 'playing' ? 'touch-game' : ''}`}
         onMouseDown={(e) => {
           if (gameState !== 'playing') return;
           engineRef.current?.unlockAudio();
@@ -325,30 +344,56 @@ export function IonstormApp() {
             onToggleMute={handleToggleMute}
             onCycleTarget={() => engineRef.current?.input.triggerOneShot('cycle')}
             onRestart={() => launchMission(selectedMissionId)}
+            onWingmanCommand={(cmd) => engineRef.current?.setWingmanCommand(cmd)}
           />
-          <TouchControls
-            settings={profile.settings}
-            hud={hud}
-            onStickChange={(x, y) => {
-              if (engineRef.current) {
-                engineRef.current.input.touch.stickX = x;
-                engineRef.current.input.touch.stickY = y;
-              }
-            }}
-            onThrottleChange={(val, ab) => {
-              if (engineRef.current) {
-                engineRef.current.input.touch.throttle = val;
-                engineRef.current.input.touch.afterburner = ab;
-              }
-            }}
-            onCannonChange={(firing) => {
-              if (engineRef.current) {
-                engineRef.current.input.touch.fireCannon = firing;
-              }
-            }}
-            onAction={(action) => engineRef.current?.input.triggerOneShot(action)}
-          />
+          {!isPortraitCombat && (
+            <TouchControls
+              settings={profile.settings}
+              hud={hud}
+              onStickChange={(x, y) => {
+                if (engineRef.current) {
+                  engineRef.current.input.touch.stickX = x;
+                  engineRef.current.input.touch.stickY = y;
+                }
+              }}
+              onThrottleChange={(val, ab) => {
+                if (engineRef.current) {
+                  engineRef.current.input.touch.throttle = val;
+                  engineRef.current.input.touch.afterburner = ab;
+                }
+              }}
+              onBrakeChange={(active) => engineRef.current?.input.setBrake(active)}
+              onCannonChange={(firing) => {
+                if (engineRef.current) {
+                  engineRef.current.input.touch.fireCannon = firing;
+                }
+              }}
+              onAction={(action) => engineRef.current?.input.triggerOneShot(action)}
+            />
+          )}
+          {isPortraitCombat && (
+            <div className="fixed inset-x-4 bottom-8 z-30 flex items-center justify-center gap-2.5 rounded border border-cyan-400/60 bg-[#071324]/92 px-4 py-3 text-center text-xs font-medium text-cyan-100 shadow-lg">
+              <Smartphone className="h-5 w-5 shrink-0 rotate-90 text-amber-300" />
+              <span>Rotate to landscape for full cockpit dogfighting controls</span>
+            </div>
+          )}
         </>
+      )}
+
+      {/* REPLAY PLAYBACK BAR */}
+      {gameState === 'replay' && (
+        <ReplayBar
+          replay={replay}
+          onTogglePlay={() => engineRef.current?.toggleReplayPlay()}
+          onScrub={(ratio) => engineRef.current?.scrubReplay(ratio)}
+          onJumpTime={(timeSec) => engineRef.current?.jumpReplayTime(timeSec)}
+          onSetSpeed={(speed) => engineRef.current?.setReplaySpeed(speed)}
+          onSetCamera={(cam) => engineRef.current?.setReplayCamera(cam)}
+          onExit={() => {
+            engineRef.current?.stopReplay('gameover');
+            setGameState('gameover');
+          }}
+        />
       )}
 
       {/* PAUSE MODAL */}
@@ -368,6 +413,11 @@ export function IonstormApp() {
           debrief={debrief}
           onRetry={() => launchMission(debrief.missionId)}
           onNextMission={(id) => launchMission(id)}
+          onWatchReplay={() => {
+            if (engineRef.current?.startReplay()) {
+              setGameState('replay');
+            }
+          }}
           onReturnTitle={handleReturnToTitle}
         />
       )}
@@ -390,6 +440,10 @@ export function IonstormApp() {
         onUnequipSlot={unequipSlot}
         onSetCallsign={setCallsign}
         onCalibrateGyro={() => engineRef.current?.input.calibrateGyro()}
+        onRequestGyro={async () => {
+          if (!engineRef.current) return false;
+          return engineRef.current.input.requestGyroPermission();
+        }}
         onResetProgress={resetProgress}
       />
     </main>

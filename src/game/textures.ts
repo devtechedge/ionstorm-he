@@ -1,4 +1,11 @@
 import * as THREE from 'three';
+import type { HudSnapshot } from './types';
+
+export interface LiveMfdCanvases {
+  leftCtx: CanvasRenderingContext2D;
+  centerCtx: CanvasRenderingContext2D;
+  rightCtx: CanvasRenderingContext2D;
+}
 
 export interface ProceduralTexturePack {
   hullAlbedo: THREE.CanvasTexture;
@@ -10,6 +17,7 @@ export interface ProceduralTexturePack {
   mfdRight: THREE.CanvasTexture;
   mfdCenter: THREE.CanvasTexture;
   platformDeck: THREE.CanvasTexture;
+  liveMfds: LiveMfdCanvases;
   dispose: () => void;
 }
 
@@ -38,18 +46,25 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     return tex;
   };
 
-  // 1. Brushed titanium / graphite hull panel seams (albedo + bump)
+  // 1. Brushed aerospace titanium / graphite hull panel seams (albedo + bump)
   const [hullC, hCtx] = makeCanvas(512, 512);
-  hCtx.fillStyle = '#333d4b';
+  hCtx.fillStyle = '#384454';
   hCtx.fillRect(0, 0, 512, 512);
-  for (let i = 0; i < 600; i++) {
+  for (let i = 0; i < 650; i++) {
     const y = (i * 17) % 512;
-    const shade = 48 + ((i * 23) % 18);
-    hCtx.fillStyle = `rgba(${shade}, ${shade + 8}, ${shade + 18}, 0.25)`;
+    const shade = 52 + ((i * 23) % 22);
+    hCtx.fillStyle = `rgba(${shade}, ${shade + 9}, ${shade + 20}, 0.25)`;
     hCtx.fillRect(0, y, 512, 1);
   }
-  // Panel grid
-  hCtx.strokeStyle = '#1b222c';
+  // Subtle camo tone panels
+  hCtx.fillStyle = 'rgba(26, 36, 48, 0.45)';
+  hCtx.fillRect(0, 0, 128, 128);
+  hCtx.fillRect(256, 128, 128, 128);
+  hCtx.fillStyle = 'rgba(130, 150, 175, 0.24)';
+  hCtx.fillRect(128, 64, 128, 64);
+  hCtx.fillRect(384, 256, 128, 128);
+  // Panel grid seams
+  hCtx.strokeStyle = '#18202a';
   hCtx.lineWidth = 3;
   for (let x = 0; x <= 512; x += 128) {
     hCtx.beginPath();
@@ -63,19 +78,19 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     hCtx.lineTo(512, y);
     hCtx.stroke();
   }
-  // Rivets & subtle panel contrast
-  hCtx.fillStyle = 'rgba(130, 148, 170, 0.2)';
-  hCtx.fillRect(128, 64, 128, 64);
-  hCtx.fillRect(256, 256, 128, 64);
-  hCtx.fillStyle = 'rgba(34, 211, 238, 0.55)';
-  hCtx.fillRect(16, 128, 96, 6);
-  hCtx.fillRect(384, 384, 96, 6);
+  // Maintenance hatches & warning stencils
+  hCtx.strokeStyle = 'rgba(245, 165, 36, 0.55)';
+  hCtx.lineWidth = 2;
+  hCtx.strokeRect(20, 146, 56, 28);
+  hCtx.fillStyle = 'rgba(34, 211, 238, 0.65)';
+  hCtx.fillRect(16, 128, 96, 5);
+  hCtx.fillRect(384, 384, 96, 5);
   const hullAlbedo = finalize(new THREE.CanvasTexture(hullC), true, 2);
 
   const [bumpC, bCtx] = makeCanvas(512, 512);
   bCtx.fillStyle = '#808080';
   bCtx.fillRect(0, 0, 512, 512);
-  bCtx.strokeStyle = '#202020';
+  bCtx.strokeStyle = '#1d1d1d';
   bCtx.lineWidth = 4;
   for (let x = 0; x <= 512; x += 128) {
     bCtx.beginPath();
@@ -89,10 +104,11 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     bCtx.lineTo(512, y);
     bCtx.stroke();
   }
-  bCtx.fillStyle = '#a6a6a6';
-  for (let x = 16; x < 512; x += 64) {
-    for (let y = 16; y < 512; y += 64) {
-      bCtx.fillRect(x, y, 4, 4);
+  // Fastener rivets along seams
+  bCtx.fillStyle = '#b4b4b4';
+  for (let x = 12; x < 512; x += 32) {
+    for (let y = 12; y < 512; y += 32) {
+      bCtx.fillRect(x, y, 3, 3);
     }
   }
   const hullBump = finalize(new THREE.CanvasTexture(bumpC), false, 2);
@@ -102,7 +118,7 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   ehCtx.fillStyle = '#1b1429';
   ehCtx.fillRect(0, 0, 256, 256);
   ehCtx.strokeStyle = '#d946ef';
-  ehCtx.globalAlpha = 0.45;
+  ehCtx.globalAlpha = 0.5;
   ehCtx.lineWidth = 3;
   ehCtx.beginPath();
   ehCtx.moveTo(0, 64);
@@ -110,7 +126,7 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   ehCtx.moveTo(0, 192);
   ehCtx.lineTo(256, 128);
   ehCtx.stroke();
-  ehCtx.globalAlpha = 0.28;
+  ehCtx.globalAlpha = 0.3;
   ehCtx.fillStyle = '#4c1d95';
   ehCtx.fillRect(32, 32, 64, 64);
   ehCtx.fillRect(140, 140, 84, 48);
@@ -144,82 +160,21 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   glowSprite.needsUpdate = true;
   textures.push(glowSprite);
 
-  // 5. Cockpit MFD Displays (left radar, center horizon, right systems)
-  const makeMfd = (draw: (ctx: CanvasRenderingContext2D) => void): THREE.CanvasTexture => {
-    const [c, ctx] = makeCanvas(256, 256);
-    ctx.fillStyle = '#071320';
-    ctx.fillRect(0, 0, 256, 256);
-    ctx.strokeStyle = 'rgba(34, 211, 238, 0.35)';
-    ctx.lineWidth = 4;
-    ctx.strokeRect(6, 6, 244, 244);
-    draw(ctx);
-    const t = new THREE.CanvasTexture(c);
-    t.colorSpace = THREE.SRGBColorSpace;
-    t.needsUpdate = true;
-    textures.push(t);
-    return t;
-  };
+  // 5. Dynamic Live Cockpit MFD Canvases (updated during flight via updateLiveMfds)
+  const [lC, leftCtx] = makeCanvas(256, 256);
+  const [cC, centerCtx] = makeCanvas(256, 256);
+  const [rC, rightCtx] = makeCanvas(256, 256);
+  const mfdLeft = new THREE.CanvasTexture(lC);
+  mfdLeft.colorSpace = THREE.SRGBColorSpace;
+  textures.push(mfdLeft);
+  const mfdCenter = new THREE.CanvasTexture(cC);
+  mfdCenter.colorSpace = THREE.SRGBColorSpace;
+  textures.push(mfdCenter);
+  const mfdRight = new THREE.CanvasTexture(rC);
+  mfdRight.colorSpace = THREE.SRGBColorSpace;
+  textures.push(mfdRight);
 
-  const mfdLeft = makeMfd((ctx) => {
-    ctx.strokeStyle = 'rgba(34,211,238,0.45)';
-    ctx.lineWidth = 2;
-    [40, 74, 106].forEach((r) => {
-      ctx.beginPath();
-      ctx.arc(128, 134, r, 0, Math.PI * 2);
-      ctx.stroke();
-    });
-    ctx.beginPath();
-    ctx.moveTo(128, 28);
-    ctx.lineTo(128, 240);
-    ctx.moveTo(22, 134);
-    ctx.lineTo(234, 134);
-    ctx.stroke();
-    ctx.fillStyle = '#22d3ee';
-    ctx.font = 'bold 18px monospace';
-    ctx.fillText('TAC-RDR', 18, 30);
-    ctx.fillStyle = '#d946ef';
-    ctx.fillRect(96, 86, 8, 8);
-    ctx.fillRect(156, 102, 8, 8);
-  });
-
-  const mfdCenter = makeMfd((ctx) => {
-    ctx.fillStyle = 'rgba(14, 165, 233, 0.25)';
-    ctx.fillRect(18, 42, 220, 86);
-    ctx.fillStyle = 'rgba(245, 158, 11, 0.22)';
-    ctx.fillRect(18, 128, 220, 96);
-    ctx.strokeStyle = '#22d3ee';
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.moveTo(24, 128);
-    ctx.lineTo(232, 128);
-    ctx.stroke();
-    ctx.fillStyle = '#f8fafc';
-    ctx.font = 'bold 18px monospace';
-    ctx.fillText('ATT / ENG', 18, 30);
-    ctx.fillStyle = '#f5a524';
-    ctx.fillRect(34, 230, 188, 10);
-  });
-
-  const mfdRight = makeMfd((ctx) => {
-    ctx.fillStyle = '#22d3ee';
-    ctx.font = 'bold 18px monospace';
-    ctx.fillText('ORD / SYS', 18, 30);
-    const bars = [
-      { label: 'ION', pct: 0.9, y: 74, col: '#22d3ee' },
-      { label: 'SHD', pct: 0.8, y: 120, col: '#38bdf8' },
-      { label: 'ARM', pct: 1.0, y: 166, col: '#f5a524' },
-      { label: 'TMP', pct: 0.35, y: 210, col: '#fb7185' },
-    ];
-    bars.forEach((b) => {
-      ctx.fillStyle = '#94a3b8';
-      ctx.font = '14px monospace';
-      ctx.fillText(b.label, 20, b.y);
-      ctx.fillStyle = 'rgba(255,255,255,0.12)';
-      ctx.fillRect(68, b.y - 12, 162, 14);
-      ctx.fillStyle = b.col;
-      ctx.fillRect(68, b.y - 12, 162 * b.pct, 14);
-    });
-  });
+  const liveMfds: LiveMfdCanvases = { leftCtx, centerCtx, rightCtx };
 
   // 6. Platform industrial deck markings
   const [pdC, pdCtx] = makeCanvas(512, 512);
@@ -247,7 +202,7 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   pdCtx.stroke();
   const platformDeck = finalize(new THREE.CanvasTexture(pdC), true, 1);
 
-  return {
+  const pack: ProceduralTexturePack = {
     hullAlbedo,
     hullBump,
     hostileHull,
@@ -257,8 +212,154 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     mfdRight,
     mfdCenter,
     platformDeck,
+    liveMfds,
     dispose: () => {
       textures.forEach((t) => t.dispose());
     },
   };
+
+  // Seed initial MFD artwork
+  updateLiveMfds(pack, null);
+  return pack;
+}
+
+/**
+ * Redraws all 3 cockpit MFDs from live simulation telemetry (called ~6-8 Hz in cockpit mode).
+ */
+export function updateLiveMfds(tex: ProceduralTexturePack, hud: HudSnapshot | null): void {
+  const drawFrame = (ctx: CanvasRenderingContext2D, title: string) => {
+    ctx.fillStyle = '#06111e';
+    ctx.fillRect(0, 0, 256, 256);
+    ctx.strokeStyle = 'rgba(34, 211, 238, 0.35)';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(4, 4, 248, 248);
+    ctx.fillStyle = '#22d3ee';
+    ctx.font = 'bold 16px monospace';
+    ctx.fillText(title, 16, 28);
+  };
+
+  // LEFT MFD: Live Tactical Radar + RWR warning arcs
+  const lc = tex.liveMfds.leftCtx;
+  drawFrame(lc, 'TAC-RDR');
+  lc.strokeStyle = 'rgba(34,211,238,0.32)';
+  lc.lineWidth = 2;
+  [36, 70, 102].forEach((r) => {
+    lc.beginPath();
+    lc.arc(128, 138, r, 0, Math.PI * 2);
+    lc.stroke();
+  });
+  lc.beginPath();
+  lc.moveTo(128, 36);
+  lc.lineTo(128, 240);
+  lc.moveTo(26, 138);
+  lc.lineTo(230, 138);
+  lc.stroke();
+  lc.fillStyle = '#e0f7ff';
+  lc.beginPath();
+  lc.moveTo(128, 131);
+  lc.lineTo(122, 144);
+  lc.lineTo(134, 144);
+  lc.closePath();
+  lc.fill();
+  if (hud) {
+    for (const c of hud.radarContacts) {
+      const px = 128 + c.dx * 96;
+      const py = 138 + c.dz * 96;
+      lc.fillStyle = c.missile ? '#facc15' : c.friendly ? '#22d3ee' : c.boss ? '#fb7185' : c.selected ? '#ffffff' : '#d946ef';
+      const sz = c.boss ? 10 : c.selected ? 8 : 6;
+      lc.fillRect(px - sz / 2, py - sz / 2, sz, sz);
+    }
+    for (const t of hud.rwrThreats) {
+      const rad = ((t.angleDeg - 90) * Math.PI) / 180;
+      lc.strokeStyle = t.kind === 'missile' ? '#fb7185' : '#f5a524';
+      lc.lineWidth = 5;
+      lc.beginPath();
+      lc.arc(128, 138, 104, rad - 0.18, rad + 0.18);
+      lc.stroke();
+    }
+    lc.fillStyle = '#94a3b8';
+    lc.font = '13px monospace';
+    lc.fillText(`${String(hud.headingDeg).padStart(3, '0')}°`, 188, 28);
+  }
+  tex.mfdLeft.needsUpdate = true;
+
+  // CENTER MFD: Live Artificial Horizon (pitch/roll ladder) + G / AoA / Energy
+  const cc = tex.liveMfds.centerCtx;
+  drawFrame(cc, 'ATT / E-M');
+  const pitchPx = hud ? hud.pitchDeg * 1.45 : 0;
+  const rollRad = hud ? (-hud.rollDeg * Math.PI) / 180 : 0;
+  cc.save();
+  cc.beginPath();
+  cc.rect(18, 40, 220, 165);
+  cc.clip();
+  cc.translate(128, 124);
+  cc.rotate(rollRad);
+  cc.translate(0, pitchPx);
+  cc.fillStyle = 'rgba(14, 116, 178, 0.35)';
+  cc.fillRect(-190, -180, 380, 180);
+  cc.fillStyle = 'rgba(180, 110, 40, 0.32)';
+  cc.fillRect(-190, 0, 380, 180);
+  cc.strokeStyle = '#38e8ff';
+  cc.lineWidth = 2.5;
+  cc.beginPath();
+  cc.moveTo(-160, 0);
+  cc.lineTo(160, 0);
+  cc.stroke();
+  cc.strokeStyle = 'rgba(255,255,255,0.45)';
+  cc.lineWidth = 1.5;
+  [-30, -15, 15, 30].forEach((p) => {
+    const y = -p * 1.45;
+    cc.beginPath();
+    cc.moveTo(-26, y);
+    cc.lineTo(26, y);
+    cc.stroke();
+  });
+  cc.restore();
+  // Fixed boresight gull-wing
+  cc.strokeStyle = '#f5a524';
+  cc.lineWidth = 3;
+  cc.beginPath();
+  cc.moveTo(96, 124);
+  cc.lineTo(118, 124);
+  cc.lineTo(128, 132);
+  cc.lineTo(138, 124);
+  cc.lineTo(160, 124);
+  cc.stroke();
+  cc.fillStyle = '#e2f7ff';
+  cc.font = 'bold 14px monospace';
+  if (hud) {
+    cc.fillText(`${hud.gLoad.toFixed(1)}G`, 20, 232);
+    cc.fillText(`AOA ${hud.aoaDeg}°`, 92, 232);
+    cc.fillText(`M${hud.mach.toFixed(2)}`, 188, 232);
+  }
+  tex.mfdCenter.needsUpdate = true;
+
+  // RIGHT MFD: Live Systems & Ordnance Status
+  const rc = tex.liveMfds.rightCtx;
+  drawFrame(rc, 'ORD / SYS');
+  const bars = hud
+    ? [
+        { label: 'SHD', pct: hud.shieldPct / 100, y: 74, col: '#22d3ee' },
+        { label: 'HUL', pct: hud.hullPct / 100, y: 112, col: hud.hullPct < 30 ? '#fb7185' : '#f5a524' },
+        { label: 'ION', pct: hud.ionChargePct / 100, y: 150, col: '#38bdf8' },
+        { label: 'TMP', pct: hud.cannonHeatPct / 100, y: 188, col: hud.cannonOverheated ? '#fb7185' : '#fbbf24' },
+        { label: 'FUL', pct: hud.fuelPct / 100, y: 226, col: '#34d399' },
+      ]
+    : [
+        { label: 'SHD', pct: 1, y: 74, col: '#22d3ee' },
+        { label: 'HUL', pct: 1, y: 112, col: '#f5a524' },
+        { label: 'ION', pct: 1, y: 150, col: '#38bdf8' },
+        { label: 'TMP', pct: 0.1, y: 188, col: '#fbbf24' },
+        { label: 'FUL', pct: 1, y: 226, col: '#34d399' },
+      ];
+  bars.forEach((b) => {
+    rc.fillStyle = '#94a3b8';
+    rc.font = 'bold 14px monospace';
+    rc.fillText(b.label, 18, b.y);
+    rc.fillStyle = 'rgba(255,255,255,0.12)';
+    rc.fillRect(62, b.y - 12, 174, 14);
+    rc.fillStyle = b.col;
+    rc.fillRect(62, b.y - 12, 174 * Math.max(0, Math.min(1, b.pct)), 14);
+  });
+  tex.mfdRight.needsUpdate = true;
 }

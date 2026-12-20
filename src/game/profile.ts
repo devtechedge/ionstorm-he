@@ -82,6 +82,7 @@ export const DEFAULT_SETTINGS: ControlSettings = {
   sensitivity: 1.0,
   deadZone: 0.08,
   buttonScale: 1.0,
+  controlOpacity: 0.9,
   handedness: 'right',
   invertPitch: false,
   coordinatedTurn: true,
@@ -206,6 +207,7 @@ export function migrateProfile(raw: unknown): PilotProfile {
       sensitivity: clampNum(s.sensitivity, 0.5, 1.8, DEFAULT_SETTINGS.sensitivity),
       deadZone: clampNum(s.deadZone, 0.02, 0.25, DEFAULT_SETTINGS.deadZone),
       buttonScale: clampNum(s.buttonScale, 0.8, 1.35, DEFAULT_SETTINGS.buttonScale),
+      controlOpacity: clampNum(s.controlOpacity, 0.45, 1.0, DEFAULT_SETTINGS.controlOpacity),
       handedness: s.handedness === 'left' ? 'left' : 'right',
       invertPitch: Boolean(s.invertPitch),
       coordinatedTurn: typeof s.coordinatedTurn === 'boolean' ? s.coordinatedTurn : DEFAULT_SETTINGS.coordinatedTurn,
@@ -228,9 +230,11 @@ export function migrateProfile(raw: unknown): PilotProfile {
         s.cameraMode === 'chase' ||
         s.cameraMode === 'wing' ||
         s.cameraMode === 'tactical' ||
-        s.cameraMode === 'replay'
+        s.cameraMode === 'orbit'
           ? s.cameraMode
-          : 'cockpit',
+          : s.cameraMode === 'replay'
+            ? 'orbit'
+            : 'cockpit',
     };
   }
 

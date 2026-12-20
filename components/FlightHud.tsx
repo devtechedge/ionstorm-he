@@ -1,7 +1,7 @@
 'use client';
 
 import { Camera, Pause, RotateCcw, Volume2, VolumeX } from 'lucide-react';
-import type { CameraMode, HudSnapshot } from '@/src/game/types';
+import type { CameraMode, HudSnapshot, WingmanCommand } from '@/src/game/types';
 
 interface FlightHudProps {
   hud: HudSnapshot;
@@ -11,6 +11,7 @@ interface FlightHudProps {
   onToggleMute: () => void;
   onCycleTarget: () => void;
   onRestart: () => void;
+  onWingmanCommand?: (cmd: WingmanCommand) => void;
 }
 
 const CAMERA_LABELS: Record<CameraMode, string> = {
@@ -18,8 +19,16 @@ const CAMERA_LABELS: Record<CameraMode, string> = {
   chase: 'CHASE',
   wing: 'WING',
   tactical: 'TAC',
-  replay: 'REPLAY',
+  orbit: 'ORBIT',
 };
+
+const WINGMAN_CMDS: Array<{ id: WingmanCommand; label: string }> = [
+  { id: 'attack_target', label: 'ATK' },
+  { id: 'cover_me', label: 'CVR' },
+  { id: 'engage_nearest', label: 'FREE' },
+  { id: 'regroup', label: 'FORM' },
+  { id: 'defend_objective', label: 'DEF' },
+];
 
 export function FlightHud({
   hud,
@@ -29,6 +38,7 @@ export function FlightHud({
   onToggleMute,
   onCycleTarget,
   onRestart,
+  onWingmanCommand,
 }: FlightHudProps) {
   return (
     <div className="pointer-events-none fixed inset-0 z-20 overflow-hidden select-none">
@@ -131,6 +141,26 @@ export function FlightHud({
               <line x1="58" y1="58" x2="53" y2="53" />
             </g>
           )}
+          {/* Directional RWR threat bearing arcs around boresight */}
+          {hud.rwrThreats.map((t) => {
+            const rad = ((t.angleDeg - 90) * Math.PI) / 180;
+            const span = 0.24;
+            const r = 43;
+            const x1 = 48 + Math.cos(rad - span) * r;
+            const y1 = 48 + Math.sin(rad - span) * r;
+            const x2 = 48 + Math.cos(rad + span) * r;
+            const y2 = 48 + Math.sin(rad + span) * r;
+            return (
+              <path
+                key={t.id}
+                d={`M ${x1.toFixed(1)} ${y1.toFixed(1)} A ${r} ${r} 0 0 1 ${x2.toFixed(1)} ${y2.toFixed(1)}`}
+                fill="none"
+                stroke={t.kind === 'missile' ? '#fb7185' : '#f5a524'}
+                strokeWidth={t.kind === 'missile' ? '3.5' : '2.5'}
+                opacity={0.55 + t.severity * 0.45}
+              />
+            );
+          })}
         </svg>
       </div>
 
@@ -202,14 +232,38 @@ export function FlightHud({
         )}
       </div>
 
-      {/* Top-Center: Warnings, Kill Banner, Boss Phase Bar */}
-      <div className="fixed left-1/2 top-0 flex -translate-x-1/2 flex-col items-center gap-1 safe-pad">
+      {/* Top-Center: Heading, Wingman Bar, Warnings, Boss Phase Bar, Radio */}
+      <div className="fixed left-1/2 top-0 flex w-full max-w-[440px] -translate-x-1/2 flex-col items-center gap-1 safe-pad">
         <div className="font-mono-hud text-xs font-semibold tracking-widest text-cyan-200 hud-text-shadow">
           HDG {String(hud.headingDeg).padStart(3, '0')}°
         </div>
 
+        {/* Compact Wingman Command Bar inside stack (zero overlap with boss/radio) */}
+        {hud.hasWingman && onWingmanCommand && (
+          <div className="pointer-events-auto flex items-center gap-1">
+            {WINGMAN_CMDS.map((cmd) => (
+              <button
+                key={cmd.id}
+                type="button"
+                tabIndex={-1}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onWingmanCommand(cmd.id);
+                }}
+                className={`min-h-[24px] rounded border px-2 font-mono-hud text-[9px] font-semibold ${
+                  hud.wingmanCommand === cmd.id
+                    ? 'border-cyan-300 bg-cyan-500/35 text-white'
+                    : 'border-slate-500/50 bg-[#081221]/80 text-cyan-200/90 hover:bg-[#132642]'
+                }`}
+              >
+                {cmd.label}
+              </button>
+            ))}
+          </div>
+        )}
+
         {hud.incomingMissileWarning && (
-          <div className="rounded border border-rose-400/80 bg-rose-950/80 px-3 py-0.5 font-display text-xs font-bold tracking-wider text-rose-200">
+          <div className="rounded border border-rose-400/80 bg-rose-950/85 px-3 py-0.5 font-display text-xs font-bold tracking-wider text-rose-200">
             MISSILE {hud.incomingMissileDistance}m · FLARE [F]
           </div>
         )}
@@ -221,6 +275,16 @@ export function FlightHud({
         {hud.inStormHazard && (
           <div className="rounded border border-cyan-300/70 bg-[#0b1f3a]/85 px-3 py-0.5 font-display text-xs font-semibold tracking-wider text-cyan-200">
             ION STORM HAZARD
+          </div>
+        )}
+        {hud.lightningWarning && (
+          <div className="rounded border border-sky-300/80 bg-sky-950/85 px-3 py-0.5 font-display text-xs font-bold tracking-wider text-sky-200">
+            LIGHTNING DISCHARGE
+          </div>
+        )}
+        {hud.ionInterference >= 0.35 && !hud.inStormHazard && (
+          <div className="font-mono-hud text-[10px] font-semibold text-fuchsia-300 hud-text-shadow">
+            SENSOR INTERFERENCE {Math.round(hud.ionInterference * 100)}%
           </div>
         )}
         {hud.selectedTarget?.bossPhase && (
@@ -254,12 +318,12 @@ export function FlightHud({
           </div>
         )}
         {hud.radioMessage && (
-          <div className="max-w-sm text-center font-body text-xs text-cyan-100 hud-text-shadow">
+          <div className="hidden max-w-sm text-center font-body text-xs text-cyan-50 sm:block hud-text-shadow">
             {hud.radioMessage}
           </div>
         )}
         {hud.tutorialHint && (
-          <div className="whitespace-nowrap rounded bg-[#081221]/80 px-3 py-0.5 font-body text-[11px] text-amber-200 hud-text-shadow">
+          <div className="hidden whitespace-nowrap rounded bg-[#081221]/85 px-3 py-0.5 font-body text-[11px] text-amber-200 sm:block hud-text-shadow">
             {hud.tutorialHint}
           </div>
         )}
@@ -318,37 +382,19 @@ export function FlightHud({
         </button>
       </div>
 
-      {/* Mid-Left Telemetry Strip (Airspeed / Throttle / G) */}
-      <div className="fixed left-3 top-1/2 hidden -translate-y-1/2 flex-col items-start font-mono-hud lg:flex hud-text-shadow">
-        <span className="text-[10px] text-cyan-300">KTS</span>
+      {/* Mid-Left Telemetry Strip (Airspeed / Throttle / G / Compact Radar & Vitals) */}
+      <div className="fixed left-3 top-[46%] hidden -translate-y-1/2 flex-col items-start font-mono-hud lg:flex hud-text-shadow">
+        <span className="text-[10px] font-semibold text-cyan-200">KTS</span>
         <span className="font-display text-2xl font-bold leading-none text-white" data-testid="hud-speed">
           {hud.speedKts}
         </span>
-        <span className="mt-1 text-[10px] text-slate-300">M {hud.mach.toFixed(2)} · {hud.gLoad}G</span>
-        <span className={`mt-2 text-[10px] font-semibold ${hud.afterburner ? 'text-amber-300' : 'text-cyan-200'}`}>
+        <span className="mt-1 text-[10px] text-slate-100">M {hud.mach.toFixed(2)} · {hud.gLoad}G</span>
+        <span className={`mt-1.5 text-[10px] font-semibold ${hud.afterburner ? 'text-amber-300' : 'text-cyan-200'}`}>
           THR {hud.throttlePct}%{hud.afterburner ? ' AB' : ''}
         </span>
-      </div>
 
-      {/* Mid-Right Telemetry Strip (Altitude / Target) */}
-      <div className="fixed right-3 top-1/2 hidden -translate-y-1/2 flex-col items-end font-mono-hud lg:flex hud-text-shadow">
-        <span className="text-[10px] text-cyan-300">ALT M</span>
-        <span className="font-display text-2xl font-bold leading-none text-white" data-testid="hud-alt">
-          {hud.altitudeM}
-        </span>
-        <span className="mt-1 text-[10px] text-slate-300">AOA {hud.aoaDeg}° · FUEL {hud.fuelPct}%</span>
-        {hud.selectedTarget && !hud.selectedTarget.bossPhase && (
-          <div className="mt-2 text-right text-[10px] text-fuchsia-200">
-            <div>{hud.selectedTarget.callsign} · {hud.selectedTarget.distance}m</div>
-            <div className="text-slate-300">HP {hud.selectedTarget.hpPct}% · {hud.selectedTarget.aiState}</div>
-          </div>
-        )}
-      </div>
-
-      {/* Bottom-Center: Compact Radar Scope + Vitals/Weapons Strip (desktop only — mobile uses top-left corner) */}
-      <div className="fixed bottom-2 left-1/2 hidden -translate-x-1/2 flex-col items-center gap-1.5 lg:flex">
-        <div className="flex items-end gap-3">
-          {/* Tappable Radar Scope */}
+        {/* Desktop tappable radar & vitals stacked in left column so all 3 cockpit MFDs stay unobstructed */}
+        <div className="mt-3 flex flex-col gap-1.5">
           <button
             type="button"
             tabIndex={-1}
@@ -357,7 +403,7 @@ export function FlightHud({
               e.currentTarget.blur();
               onCycleTarget();
             }}
-            className="pointer-events-auto relative h-16 w-16 shrink-0 overflow-hidden rounded-full border border-cyan-300/50 bg-[#061220]/80 sm:h-20 sm:w-20"
+            className="pointer-events-auto relative h-16 w-16 shrink-0 overflow-hidden rounded-full border border-cyan-300/55 bg-[#061220]/85"
           >
             <div className="absolute inset-2 rounded-full border border-cyan-300/20" />
             <div className="absolute inset-y-0 left-1/2 w-px bg-cyan-300/15" />
@@ -376,33 +422,32 @@ export function FlightHud({
                     : c.friendly
                       ? 'h-2 w-2 bg-cyan-300'
                       : c.boss
-                        ? 'h-3 w-3 border border-white bg-rose-500'
+                        ? 'h-2.5 w-2.5 border border-white bg-rose-500'
                         : c.selected
-                          ? 'h-2.5 w-2.5 border border-white bg-fuchsia-400'
+                          ? 'h-2 w-2 border border-white bg-fuchsia-400'
                           : 'h-1.5 w-1.5 bg-fuchsia-500'
                 }`}
               />
             ))}
           </button>
 
-          {/* Compact Hull, Shield, Cannon, Missile, Ion, Flare telemetry */}
-          <div className="hidden flex-col gap-1 rounded border border-slate-600/45 bg-[#081221]/80 px-3 py-1.5 font-mono-hud text-[10px] sm:flex">
-            <div className="flex items-center gap-3">
-              <div className="w-24">
+          <div className="flex flex-col gap-1 rounded border border-slate-500/40 bg-[#081221]/80 px-2.5 py-1.5 text-[10px]">
+            <div className="flex items-center gap-2.5">
+              <div className="w-16">
                 <div className="flex justify-between text-cyan-200">
                   <span>SHD</span>
                   <span>{hud.shieldPct}%</span>
                 </div>
-                <div className="h-1.5 w-full bg-black/70">
+                <div className="h-1 w-full bg-black/75">
                   <div className="h-full bg-cyan-400" style={{ width: `${hud.shieldPct}%` }} />
                 </div>
               </div>
-              <div className="w-24">
+              <div className="w-16">
                 <div className="flex justify-between text-amber-200">
-                  <span>HULL</span>
+                  <span>HUL</span>
                   <span>{hud.hullPct}%</span>
                 </div>
-                <div className="h-1.5 w-full bg-black/70">
+                <div className="h-1 w-full bg-black/75">
                   <div
                     className={`h-full ${hud.hullPct < 30 ? 'bg-rose-500' : 'bg-amber-400'}`}
                     style={{ width: `${hud.hullPct}%` }}
@@ -410,7 +455,7 @@ export function FlightHud({
                 </div>
               </div>
             </div>
-            <div className="flex items-center gap-3 text-slate-200">
+            <div className="grid grid-cols-2 gap-x-3 gap-y-0.5 text-[9px] text-slate-100">
               <span className={hud.cannonOverheated ? 'text-rose-300' : ''}>
                 GUN {hud.cannonOverheated ? 'HOT' : `${100 - hud.cannonHeatPct}%`}
               </span>
@@ -420,6 +465,28 @@ export function FlightHud({
             </div>
           </div>
         </div>
+      </div>
+
+      {/* Mid-Right Telemetry Strip (Altitude / Target) */}
+      <div className="fixed right-3 top-[46%] hidden -translate-y-1/2 flex-col items-end rounded bg-[#07111e]/35 px-2 py-1.5 font-mono-hud lg:flex hud-text-shadow">
+        <span className="text-[10px] font-semibold text-cyan-200">ALT M</span>
+        <span className="font-display text-2xl font-bold leading-none text-white" data-testid="hud-alt">
+          {hud.altitudeM}
+        </span>
+        <span className="mt-1 text-[10px] text-white">
+          AOA {hud.aoaDeg}° · VSI {hud.verticalSpeedMps >= 0 ? '+' : ''}{hud.verticalSpeedMps} · FUEL {hud.fuelPct}%
+        </span>
+        {hud.selectedTarget && !hud.selectedTarget.bossPhase && (
+          <div className="mt-2 text-right text-[10px] text-fuchsia-100">
+            <div className="font-semibold">{hud.selectedTarget.callsign} · {hud.selectedTarget.distance}m</div>
+            <div className="text-slate-100">
+              HP {hud.selectedTarget.hpPct}% · {hud.selectedTarget.maneuver.replaceAll('_', ' ')}
+            </div>
+            <div className="font-semibold text-cyan-200">
+              TRK {Math.round(hud.selectedTarget.trackQuality * 100)}%
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

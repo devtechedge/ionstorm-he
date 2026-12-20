@@ -1,6 +1,7 @@
 import {
   clamp,
   getAircraftForward,
+  inverseRotateVecByQuat,
   quatFromAxisAngle,
   quatMultiply,
   quatNormalize,
@@ -9,51 +10,58 @@ import {
   vecLength,
   vecNormalize,
 } from './flight';
-import type { FlareEntity, MissileEntity, Vec3, WeaponState } from './types';
+import { applyDirectionalDamage, segmentPointDistanceSq } from './collision';
+import type { FlareEntity, MissileEntity, Quat, RwrThreat, Vec3, WeaponState } from './types';
+
+export { applyDirectionalDamage, segmentPointDistanceSq };
 
 export const WEAPON_SPECS = {
   cannon: {
-    fireRateSec: 0.085,
-    muzzleSpeed: 640,
+    fireRateSec: 0.082,
+    muzzleSpeed: 655,
     damage: 14,
     shieldMultiplier: 0.85,
-    heatPerShot: 0.026,
-    coolRate: 0.24,
+    heatPerShot: 0.025,
+    coolRate: 0.25,
     overheatCoolRate: 0.19,
     maxLife: 2.0,
     radius: 2.4,
-    spreadRad: 0.006,
+    spreadRad: 0.0085,
   },
   ion: {
     cooldownSec: 4.5,
     chargePerSec: 0.34,
-    speed: 520,
-    damage: 48,
-    shieldMultiplier: 2.25,
+    speed: 525,
+    damage: 52,
+    shieldMultiplier: 2.35,
     maxLife: 2.4,
-    radius: 6.5,
+    radius: 6.8,
   },
   missile: {
-    maxSpeed: 425,
-    turnRate: 2.45, // rad/s
-    damage: 78,
-    seekerRange: 1650,
+    maxSpeed: 440,
+    boostAccel: 260,
+    sustainAccel: 95,
+    boostDurationSec: 1.6,
+    turnRate: 2.55, // rad/s
+    navConstant: 3.4, // proportional navigation gain N
+    damage: 82,
+    seekerRange: 1700,
     seekerConeCos: Math.cos((24 * Math.PI) / 180),
-    lockTimeSec: 1.05,
-    cooldownSec: 0.85,
-    reloadSec: 9.5,
-    maxLife: 6.2,
+    lockTimeSec: 1.0,
+    cooldownSec: 0.8,
+    reloadSec: 9.2,
+    maxLife: 6.4,
     proximityRadius: 15,
-    flareSpoofRange: 155,
+    flareSpoofRange: 175,
   },
   flare: {
-    cooldownSec: 1.8,
-    reloadSec: 11.0,
-    maxLife: 4.2,
+    cooldownSec: 1.6,
+    reloadSec: 10.5,
+    maxLife: 4.4,
     heatSignature: 1.0,
   },
   shieldBurst: {
-    cooldownSec: 16.0,
+    cooldownSec: 15.5,
     durationSec: 3.5,
     instantRestore: 38,
     regenPerSec: 18,
@@ -85,7 +93,6 @@ export function createInitialWeaponState(maxMissiles = 8, maxFlares = 6): Weapon
 
 /**
  * Computes intercept lead point for a moving target given projectile speed.
- * Returns null if no positive intercept time exists within maxTime.
  */
 export function computeLeadPoint(
   shooterPos: Vec3,
@@ -102,7 +109,6 @@ export function computeLeadPoint(
     return { ...targetPos };
   }
 
-  // Quadratic: (v·v - s^2)t^2 + 2(r·v)t + (r·r) = 0
   const a = vecDot(targetVel, targetVel) - projectileSpeed * projectileSpeed;
   const b = 2 * (rx * targetVel.x + ry * targetVel.y + rz * targetVel.z);
   const c = rx * rx + ry * ry + rz * rz;
@@ -134,12 +140,62 @@ export function computeLeadPoint(
   };
 }
 
+/**
+ * Computes relative bearing (0=ahead, 90=right, 180=astern, 270=left) for RWR display.
+ */
+export function computeRwrBearingDeg(listenerPos: Vec3, listenerQuat: Quat, threatPos: Vec3): number {
+  const rel = inverseRotateVecByQuat(
+    {
+      x: threatPos.x - listenerPos.x,
+      y: threatPos.y - listenerPos.y,
+      z: threatPos.z - listenerPos.z,
+    },
+    listenerQuat
+  );
+  // In local frame: -Z is forward (0 deg), +X is right (90 deg)
+  const rad = Math.atan2(rel.x, -rel.z);
+  return (((rad * 180) / Math.PI) % 360 + 360) % 360;
+}
+
+export function buildRwrThreats(
+  playerPos: Vec3,
+  playerQuat: Quat,
+  missiles: readonly MissileEntity[],
+  telegraphingSources: ReadonlyArray<{ id: string; position: Vec3; kind: 'lock' | 'lance'; severity: number }>
+): RwrThreat[] {
+  const threats: RwrThreat[] = [];
+  for (let i = 0; i < missiles.length; i++) {
+    const m = missiles[i];
+    if (!m.active || m.friendly || m.targetId !== 'player') continue;
+    const dist = Math.hypot(m.position.x - playerPos.x, m.position.y - playerPos.y, m.position.z - playerPos.z);
+    threats.push({
+      id: `rwr_m_${m.id}`,
+      angleDeg: computeRwrBearingDeg(playerPos, playerQuat, m.position),
+      kind: 'missile',
+      severity: clamp(1 - dist / 1400, 0.35, 1),
+    });
+  }
+  for (let i = 0; i < telegraphingSources.length; i++) {
+    const s = telegraphingSources[i];
+    threats.push({
+      id: `rwr_s_${s.id}`,
+      angleDeg: computeRwrBearingDeg(playerPos, playerQuat, s.position),
+      kind: s.kind,
+      severity: s.severity,
+    });
+  }
+  return threats;
+}
+
 export function updateWeaponCooldowns(
   state: WeaponState,
   dt: number,
-  cannonHeatCapMultiplier = 1.0
+  cannonHeatCapMultiplier = 1.0,
+  ionInterference = 0
 ): void {
-  const coolRate = (state.cannonOverheated ? WEAPON_SPECS.cannon.overheatCoolRate : WEAPON_SPECS.cannon.coolRate) / cannonHeatCapMultiplier;
+  const coolRate =
+    (state.cannonOverheated ? WEAPON_SPECS.cannon.overheatCoolRate : WEAPON_SPECS.cannon.coolRate) /
+    cannonHeatCapMultiplier;
   state.cannonHeat = Math.max(0, state.cannonHeat - coolRate * dt);
   if (state.cannonOverheated && state.cannonHeat <= 0.18) {
     state.cannonOverheated = false;
@@ -152,8 +208,10 @@ export function updateWeaponCooldowns(
   state.shieldBurstCooldown = Math.max(0, state.shieldBurstCooldown - dt);
   state.shieldBurstActiveTimer = Math.max(0, state.shieldBurstActiveTimer - dt);
 
+  // Ion storms slow capacitor charge slightly
   if (state.ionCharge < 1) {
-    state.ionCharge = Math.min(1, state.ionCharge + WEAPON_SPECS.ion.chargePerSec * dt);
+    const chargeScale = clamp(1 - ionInterference * 0.45, 0.45, 1);
+    state.ionCharge = Math.min(1, state.ionCharge + WEAPON_SPECS.ion.chargePerSec * chargeScale * dt);
   }
 
   if (state.missileCount < state.maxMissiles) {
@@ -185,14 +243,11 @@ export function updateMissileLock(
   targetPos: Vec3 | null,
   targetCloaked: boolean,
   dt: number,
-  lockSpeedMultiplier = 1.0
+  lockSpeedMultiplier = 1.0,
+  ionInterference = 0
 ): void {
   if (!targetId || !targetPos || targetCloaked) {
-    if (state.lockProgress > 0.25) {
-      state.lockStatus = 'lost';
-    } else {
-      state.lockStatus = 'none';
-    }
+    state.lockStatus = state.lockProgress > 0.25 ? 'lost' : 'none';
     state.lockProgress = Math.max(0, state.lockProgress - dt * 1.4);
     state.lockTargetId = state.lockProgress > 0 ? targetId : null;
     return;
@@ -208,8 +263,9 @@ export function updateMissileLock(
   const dy = targetPos.y - shooterPos.y;
   const dz = targetPos.z - shooterPos.z;
   const dist = Math.hypot(dx, dy, dz);
-  if (dist > WEAPON_SPECS.missile.seekerRange || dist < 15) {
-    state.lockProgress = Math.max(0, state.lockProgress - dt * 1.1);
+  const effectiveRange = WEAPON_SPECS.missile.seekerRange * (1 - ionInterference * 0.28);
+  if (dist > effectiveRange || dist < 15) {
+    state.lockProgress = Math.max(0, state.lockProgress - dt * 1.15);
     state.lockStatus = state.lockProgress > 0 ? 'lost' : 'none';
     return;
   }
@@ -217,7 +273,8 @@ export function updateMissileLock(
   const dir = { x: dx / dist, y: dy / dist, z: dz / dist };
   const cosAngle = vecDot(shooterFwd, dir);
   if (cosAngle >= WEAPON_SPECS.missile.seekerConeCos) {
-    const rate = (1 / WEAPON_SPECS.missile.lockTimeSec) * lockSpeedMultiplier;
+    const interferencePenalty = clamp(1 - ionInterference * 0.52, 0.38, 1);
+    const rate = (1 / WEAPON_SPECS.missile.lockTimeSec) * lockSpeedMultiplier * interferencePenalty;
     state.lockProgress = Math.min(1, state.lockProgress + rate * dt);
     state.lockStatus = state.lockProgress >= 1 ? 'locked' : 'acquiring';
   } else {
@@ -227,91 +284,161 @@ export function updateMissileLock(
 }
 
 /**
- * Steers a guided missile with turn-rate limits, seeker FOV loss, and flare spoofing.
+ * Evaluates probabilistic flare decoy spoofing using flare heat signature,
+ * aspect angle to seeker, and distance. Ensures flares are meaningful without
+ * unconditionally guaranteeing defeat of every missile.
+ */
+export function evaluateFlareSpoofProbability(
+  missilePos: Vec3,
+  missileFwd: Vec3,
+  flare: FlareEntity
+): number {
+  const dist = Math.hypot(
+    flare.position.x - missilePos.x,
+    flare.position.y - missilePos.y,
+    flare.position.z - missilePos.z
+  );
+  if (dist > WEAPON_SPECS.missile.flareSpoofRange) return 0;
+  const dirToFlare = vecNormalize({
+    x: flare.position.x - missilePos.x,
+    y: flare.position.y - missilePos.y,
+    z: flare.position.z - missilePos.z,
+  });
+  const aspect = vecDot(missileFwd, dirToFlare);
+  if (aspect < 0.2) return 0;
+  const distFactor = clamp(1 - dist / WEAPON_SPECS.missile.flareSpoofRange, 0, 1);
+  const heatFactor = clamp(flare.heatSignature * (1 - (flare.life / Math.max(flare.maxLife, 0.1)) * 0.55), 0.2, 1);
+  return clamp(0.18 + 0.62 * distFactor * heatFactor * clamp(aspect, 0.2, 1), 0, 0.88);
+}
+
+/**
+ * Steers a guided missile using True Proportional Navigation (Pro-Nav) against the target's
+ * line-of-sight rotation rate, with boost/sustain/coast phases, gimbal FOV loss, and
+ * deterministic flare spoofing probability.
  */
 export function stepMissileGuidance(
   missile: MissileEntity,
   targetPos: Vec3 | null,
   targetVel: Vec3 | null,
   flares: readonly FlareEntity[],
-  dt: number
+  dt: number,
+  rng: () => number = () => 0.15
 ): void {
   const safeDt = clamp(dt, 0.0001, 0.05);
+  missile.prevPosition.x = missile.position.x;
+  missile.prevPosition.y = missile.position.y;
+  missile.prevPosition.z = missile.position.z;
+  missile.prevQuaternion.x = missile.quaternion.x;
+  missile.prevQuaternion.y = missile.quaternion.y;
+  missile.prevQuaternion.z = missile.quaternion.z;
+  missile.prevQuaternion.w = missile.quaternion.w;
   missile.life += safeDt;
 
-  // Check if opposing flare decoys within seeker range spoof the missile
+  const fwd = getAircraftForward(missile.quaternion);
+
+  // Probabilistic flare decoy check (each flare rolled once per missile)
   if (missile.spoofedByFlareId === null && missile.targetId) {
     for (let i = 0; i < flares.length; i++) {
       const fl = flares[i];
       if (!fl.active || fl.friendly === missile.friendly) continue;
-      const dist = Math.hypot(
-        fl.position.x - missile.position.x,
-        fl.position.y - missile.position.y,
-        fl.position.z - missile.position.z
-      );
-      if (dist < WEAPON_SPECS.missile.flareSpoofRange) {
-        const fwd = getAircraftForward(missile.quaternion);
-        const dirToFlare = vecNormalize({
-          x: fl.position.x - missile.position.x,
-          y: fl.position.y - missile.position.y,
-          z: fl.position.z - missile.position.z,
-        });
-        if (vecDot(fwd, dirToFlare) > 0.25) {
+      if (missile.checkedFlareIds.includes(fl.id)) continue;
+      const prob = evaluateFlareSpoofProbability(missile.position, fwd, fl);
+      if (prob > 0) {
+        missile.checkedFlareIds.push(fl.id);
+        if (rng() < prob) {
           missile.spoofedByFlareId = fl.id;
           missile.targetId = null;
+          missile.prevLosDir = null;
           break;
         }
       }
     }
   }
 
-  let steerTarget: Vec3 | null = null;
+  let desiredDir: Vec3 | null = null;
   if (missile.spoofedByFlareId !== null) {
     const decoy = flares.find((f) => f.active && f.id === missile.spoofedByFlareId);
     if (decoy) {
-      steerTarget = decoy.position;
+      desiredDir = vecNormalize({
+        x: decoy.position.x - missile.position.x,
+        y: decoy.position.y - missile.position.y,
+        z: decoy.position.z - missile.position.z,
+      });
     }
   } else if (targetPos) {
-    const lead = targetVel
-      ? computeLeadPoint(missile.position, targetPos, targetVel, missile.speed, 1.8)
-      : targetPos;
-    const toTarget = vecNormalize({
-      x: lead.x - missile.position.x,
-      y: lead.y - missile.position.y,
-      z: lead.z - missile.position.z,
-    });
-    const fwd = getAircraftForward(missile.quaternion);
-    if (vecDot(fwd, toTarget) >= missile.seekerFovCos) {
-      steerTarget = lead;
-    } else {
-      // Seeker lost lock!
+    const relPos: Vec3 = {
+      x: targetPos.x - missile.position.x,
+      y: targetPos.y - missile.position.y,
+      z: targetPos.z - missile.position.z,
+    };
+    const dist = vecLength(relPos);
+    if (dist > missile.seekerRange) {
       missile.targetId = null;
+      missile.missed = true;
+    } else {
+      const losDir = vecNormalize(relPos);
+      const inCone = vecDot(fwd, losDir) >= missile.seekerFovCos;
+      if (!inCone) {
+        // Seeker gimbal limit exceeded — target evaded!
+        missile.targetId = null;
+        missile.missed = true;
+        missile.prevLosDir = null;
+      } else {
+        // True Proportional Navigation: steer along LOS + N * (LOS rotation rate x closing speed)
+        const baseLead = targetVel
+          ? computeLeadPoint(missile.position, targetPos, targetVel, missile.speed, 1.4)
+          : targetPos;
+        const leadDir = vecNormalize({
+          x: baseLead.x - missile.position.x,
+          y: baseLead.y - missile.position.y,
+          z: baseLead.z - missile.position.z,
+        });
+
+        if (missile.prevLosDir) {
+          const dLosX = (losDir.x - missile.prevLosDir.x) / safeDt;
+          const dLosY = (losDir.y - missile.prevLosDir.y) / safeDt;
+          const dLosZ = (losDir.z - missile.prevLosDir.z) / safeDt;
+          const navBias = missile.navConstant * 0.24;
+          desiredDir = vecNormalize({
+            x: leadDir.x + dLosX * navBias,
+            y: leadDir.y + dLosY * navBias,
+            z: leadDir.z + dLosZ * navBias,
+          });
+        } else {
+          desiredDir = leadDir;
+        }
+        missile.prevLosDir = losDir;
+      }
     }
   }
 
-  if (steerTarget) {
-    const fwd = getAircraftForward(missile.quaternion);
-    const desired = vecNormalize({
-      x: steerTarget.x - missile.position.x,
-      y: steerTarget.y - missile.position.y,
-      z: steerTarget.z - missile.position.z,
-    });
-    const dot = clamp(vecDot(fwd, desired), -1, 1);
+  if (desiredDir) {
+    const dot = clamp(vecDot(fwd, desiredDir), -1, 1);
     const angle = Math.acos(dot);
     if (angle > 0.002) {
-      const axisRaw = vecCross(fwd, desired);
+      const axisRaw = vecCross(fwd, desiredDir);
       const axisLen = vecLength(axisRaw);
       if (axisLen > 1e-5) {
         const axis = { x: axisRaw.x / axisLen, y: axisRaw.y / axisLen, z: axisRaw.z / axisLen };
-        const turnAngle = Math.min(angle, missile.turnRate * safeDt);
+        // Early launch slightly lower turn authority while clearing rail
+        const railFactor = clamp(0.45 + missile.life * 2.2, 0.45, 1.0);
+        const turnAngle = Math.min(angle, missile.turnRate * railFactor * safeDt);
         const turnQ = quatFromAxisAngle(axis, turnAngle);
         missile.quaternion = quatNormalize(quatMultiply(turnQ, missile.quaternion));
       }
     }
   }
 
-  // Accelerate toward max speed
-  missile.speed = Math.min(missile.maxSpeed, missile.speed + 190 * safeDt);
+  // Boost / sustain / coast thrust profile
+  if (missile.life < missile.boostTime) {
+    missile.speed = Math.min(missile.maxSpeed, missile.speed + WEAPON_SPECS.missile.boostAccel * safeDt);
+  } else if (missile.life < missile.maxLife * 0.68) {
+    missile.speed = Math.min(missile.maxSpeed, missile.speed + WEAPON_SPECS.missile.sustainAccel * safeDt);
+  } else {
+    // Aerodynamic coast decay
+    missile.speed = Math.max(120, missile.speed - 38 * safeDt);
+  }
+
   const newFwd = getAircraftForward(missile.quaternion);
   missile.velocity.x = newFwd.x * missile.speed;
   missile.velocity.y = newFwd.y * missile.speed;
@@ -319,76 +446,4 @@ export function stepMissileGuidance(
   missile.position.x += missile.velocity.x * safeDt;
   missile.position.y += missile.velocity.y * safeDt;
   missile.position.z += missile.velocity.z * safeDt;
-}
-
-/**
- * Closest point distance squared between segment [a, b] and point p.
- * Used for swept projectile collision tests so fast shots never tunnel.
- */
-export function segmentPointDistanceSq(a: Vec3, b: Vec3, p: Vec3): number {
-  const abx = b.x - a.x;
-  const aby = b.y - a.y;
-  const abz = b.z - a.z;
-  const apx = p.x - a.x;
-  const apy = p.y - a.y;
-  const apz = p.z - a.z;
-  const abLenSq = abx * abx + aby * aby + abz * abz;
-  let t = 0;
-  if (abLenSq > 1e-6) {
-    t = clamp((apx * abx + apy * aby + apz * abz) / abLenSq, 0, 1);
-  }
-  const cx = a.x + abx * t - p.x;
-  const cy = a.y + aby * t - p.y;
-  const cz = a.z + abz * t - p.z;
-  return cx * cx + cy * cy + cz * cz;
-}
-
-/**
- * Directional shield damage calculation: hitting front arc of a shielded craft absorbs extra energy.
- */
-export function applyDirectionalDamage(
-  target: {
-    hp: number;
-    shield: number;
-    shieldFrontBonus: number;
-    position: Vec3;
-    forward: Vec3;
-  },
-  incomingPos: Vec3,
-  rawDamage: number,
-  shieldMultiplier = 1.0
-): { hpDamage: number; shieldDamage: number; absorbedByFrontArc: boolean } {
-  const toAttacker = vecNormalize({
-    x: incomingPos.x - target.position.x,
-    y: incomingPos.y - target.position.y,
-    z: incomingPos.z - target.position.z,
-  });
-  const frontDot = vecDot(target.forward, toAttacker);
-  const absorbedByFrontArc = target.shield > 0 && target.shieldFrontBonus > 0 && frontDot > 0.35;
-  const arcReduction = absorbedByFrontArc ? 1 - target.shieldFrontBonus : 1;
-
-  let remaining = rawDamage * arcReduction;
-  let shieldDamage = 0;
-  let hpDamage = 0;
-
-  if (target.shield > 0) {
-    const effectiveShieldHit = remaining * shieldMultiplier;
-    if (effectiveShieldHit <= target.shield) {
-      shieldDamage = effectiveShieldHit;
-      target.shield -= effectiveShieldHit;
-      remaining = 0;
-    } else {
-      shieldDamage = target.shield;
-      const consumedFrac = target.shield / Math.max(effectiveShieldHit, 1e-4);
-      target.shield = 0;
-      remaining = remaining * (1 - consumedFrac);
-    }
-  }
-
-  if (remaining > 0) {
-    hpDamage = Math.min(target.hp, remaining);
-    target.hp = Math.max(0, target.hp - remaining);
-  }
-
-  return { hpDamage, shieldDamage, absorbedByFrontArc };
 }

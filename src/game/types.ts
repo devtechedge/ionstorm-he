@@ -1,6 +1,8 @@
-export type GameModeState = 'title' | 'playing' | 'paused' | 'gameover';
+export type GameModeState = 'title' | 'playing' | 'paused' | 'gameover' | 'replay';
 
-export type CameraMode = 'cockpit' | 'chase' | 'wing' | 'tactical' | 'replay';
+export type CameraMode = 'cockpit' | 'chase' | 'wing' | 'tactical' | 'orbit';
+
+export type ReplayCameraMode = 'cockpit' | 'chase' | 'orbit';
 
 export type QualityPreset = 'high' | 'balanced' | 'performance';
 
@@ -25,6 +27,28 @@ export type AIState =
   | 'retreat'
   | 'support';
 
+export type AIManeuver =
+  | 'cruise'
+  | 'lead_pursuit'
+  | 'pure_pursuit'
+  | 'lag_pursuit'
+  | 'high_yo_yo'
+  | 'low_yo_yo'
+  | 'break_turn'
+  | 'scissors'
+  | 'bracket'
+  | 'disengage'
+  | 'reengage'
+  | 'missile_evade'
+  | 'formation';
+
+export type WingmanCommand =
+  | 'attack_target'
+  | 'cover_me'
+  | 'engage_nearest'
+  | 'regroup'
+  | 'defend_objective';
+
 export type MissionId = 'redline' | 'cloudbreak' | 'ion_divide' | 'black_zenith';
 
 export interface Vec3 {
@@ -38,6 +62,17 @@ export interface Quat {
   y: number;
   z: number;
   w: number;
+}
+
+export interface WeatherSample {
+  airDensityMult: number;
+  wind: Vec3;
+  turbulence: Vec3;
+  turbulenceIntensity: number; // 0..1
+  visibilityMult: number; // 0.35..1
+  ionInterference: number; // 0..1
+  inCloud: boolean;
+  lightningWarning: boolean;
 }
 
 export interface InputFrame {
@@ -57,6 +92,7 @@ export interface InputFrame {
   shieldBurst: boolean;
   cycleTarget: boolean;
   brake: boolean;
+  wingmanCommand: WingmanCommand | null;
 }
 
 export interface FlightAssists {
@@ -71,9 +107,14 @@ export interface FlightParams {
   mass: number;
   maxThrust: number;
   afterburnerMultiplier: number;
-  baseDrag: number;
-  inducedDrag: number;
   wingArea: number;
+  baseDragCoeff: number; // CD0
+  inducedDragFactor: number; // k in CD0 + k*CL^2
+  liftSlope: number; // dCL/dAlpha per rad
+  zeroLiftAoARad: number;
+  maxCL: number;
+  stallAoADeg: number;
+  overspeedDragStart: number;
   maxSpeed: number;
   overspeedThreshold: number;
   stallSpeed: number;
@@ -84,15 +125,20 @@ export interface FlightParams {
   rollRate: number;
   yawRate: number;
   angularDamping: number;
-  turnLiftFactor: number;
+  pitchInertia: number;
+  rollInertia: number;
+  yawInertia: number;
   maxG: number;
+  minG: number;
   arenaRadius: number;
 }
 
 export interface AircraftState {
   position: Vec3;
+  prevPosition: Vec3;
   velocity: Vec3;
   quaternion: Quat;
+  prevQuaternion: Quat;
   angularVelocity: Vec3; // local pitch (x), yaw (y), roll (z)
   airspeed: number;
   altitude: number;
@@ -102,8 +148,14 @@ export interface AircraftState {
   throttle: number;
   afterburner: boolean;
   aoaDeg: number;
+  sideslipDeg: number;
   gLoad: number;
-  energy: number; // specific energy proxy (m)
+  dynamicPressureKpa: number;
+  airDensityKgM3: number;
+  liftForceN: number;
+  dragForceN: number;
+  energy: number; // specific energy E = h + v^2/(2g) (m)
+  verticalSpeedMps: number;
   stalling: boolean;
   overspeed: boolean;
   fuel: number; // 0..100 for afterburner reserve
@@ -149,6 +201,8 @@ export interface EnemyComponent {
   id: string;
   label: string;
   offset: Vec3;
+  hitboxRadius: number;
+  effect: 'shield_regen' | 'fire_rate' | 'defense_turret';
   hp: number;
   maxHp: number;
   destroyed: boolean;
@@ -159,21 +213,31 @@ export interface EnemyEntity {
   callsign: string;
   archetype: EnemyArchetype;
   position: Vec3;
+  prevPosition: Vec3;
   velocity: Vec3;
   quaternion: Quat;
+  prevQuaternion: Quat;
+  angularVelocity: Vec3;
   speed: number;
+  aoaDeg: number;
+  gLoad: number;
+  energy: number;
   hp: number;
   maxHp: number;
   shield: number;
   maxShield: number;
   shieldFrontBonus: number;
   aiState: AIState;
+  maneuver: AIManeuver;
   stateTimer: number;
+  maneuverTimer: number;
   attackTimer: number;
   telegraphTimer: number;
   telegraphActive: boolean;
   fireCooldown: number;
   missileCooldown: number;
+  flareCount: number;
+  flareCooldown: number;
   cloakActive: boolean;
   cloakTimer: number;
   cloakCooldown: number;
@@ -185,6 +249,11 @@ export interface EnemyEntity {
   turnRate: number;
   maxSpeed: number;
   minSpeed: number;
+  radarRange: number;
+  trackQuality: number; // 0..1
+  lastKnownTargetPos: Vec3 | null;
+  memoryTimer: number;
+  rwrThreatDir: Vec3 | null;
   radius: number;
   scoreValue: number;
   hitFlash: number;
@@ -200,6 +269,7 @@ export interface StructureEntity {
   name: string;
   kind: 'platform' | 'harvester' | 'lift_tower' | 'relay_ring' | 'extraction_gate';
   position: Vec3;
+  normal: Vec3; // unit normal for directional plane crossing (rings & extraction)
   radius: number;
   hp: number;
   maxHp: number;
@@ -230,19 +300,27 @@ export interface MissileEntity {
   ownerId: string;
   friendly: boolean;
   position: Vec3;
+  prevPosition: Vec3;
   velocity: Vec3;
   quaternion: Quat;
+  prevQuaternion: Quat;
   speed: number;
   maxSpeed: number;
+  boostTime: number;
   turnRate: number; // rad/s
+  navConstant: number; // proportional navigation gain
   targetId: string | null;
+  prevLosDir: Vec3 | null;
   spoofedByFlareId: number | null;
+  checkedFlareIds: number[];
   damage: number;
   life: number;
   maxLife: number;
+  seekerRange: number;
   seekerFovCos: number;
   proximityRadius: number;
   trailTimer: number;
+  missed: boolean;
 }
 
 export interface FlareEntity {
@@ -263,6 +341,7 @@ export interface HazardZone {
   radius: number;
   height: number;
   pulseTimer: number;
+  telegraphTimer: number; // > 0 when charging before lightning discharge
   activeFlash: number;
   damagePerSec: number;
 }
@@ -271,6 +350,7 @@ export interface WaveDef {
   id: string;
   trigger: 'start' | 'time' | 'kills' | 'objective';
   triggerValue: number;
+  triggerObjectiveId?: string;
   delaySec?: number;
   announcement: string;
   enemies: Array<{
@@ -291,6 +371,7 @@ export interface ObjectiveDef {
   description: string;
   kind: 'pass_gates' | 'destroy_count' | 'defend_structure' | 'destroy_structure' | 'defeat_boss' | 'extract';
   targetValue: number;
+  dependsOn?: string[];
   optional?: boolean;
 }
 
@@ -308,8 +389,8 @@ export interface MissionDef {
   startingSpeed: number;
   objectives: ObjectiveDef[];
   waves: WaveDef[];
-  hazards: Omit<HazardZone, 'pulseTimer' | 'activeFlash'>[];
-  structures: Omit<StructureEntity, 'destroyed' | 'active'>[];
+  hazards: Omit<HazardZone, 'pulseTimer' | 'telegraphTimer' | 'activeFlash'>[];
+  structures: Array<Omit<StructureEntity, 'destroyed' | 'active' | 'normal'> & { normal?: Vec3 }>;
   medalThresholds: {
     silverScore: number;
     goldScore: number;
@@ -322,6 +403,7 @@ export interface MissionRuntimeObjective extends ObjectiveDef {
   progress: number;
   completed: boolean;
   failed: boolean;
+  unlocked: boolean;
 }
 
 export interface HudProjection {
@@ -342,6 +424,7 @@ export interface HudProjection {
   friendly: boolean;
   isObjective: boolean;
   archetype: string;
+  maneuver?: AIManeuver;
 }
 
 export interface RadarContact {
@@ -356,6 +439,29 @@ export interface RadarContact {
   boss: boolean;
 }
 
+export interface RwrThreat {
+  id: string;
+  angleDeg: number; // 0 = ahead, 90 = right, 180 = astern, 270 = left
+  kind: 'lock' | 'missile' | 'lance';
+  severity: number; // 0..1
+}
+
+export interface ReplayEvent {
+  timeSec: number;
+  kind: 'missile_launch' | 'hit' | 'kill' | 'damage' | 'boss_phase' | 'gate_clear';
+  label: string;
+}
+
+export interface ReplayUiState {
+  active: boolean;
+  playing: boolean;
+  timeSec: number;
+  durationSec: number;
+  speed: number;
+  camera: ReplayCameraMode;
+  events: ReplayEvent[];
+}
+
 export interface HudSnapshot {
   speedKts: number;
   mach: number;
@@ -367,6 +473,10 @@ export interface HudSnapshot {
   afterburner: boolean;
   gLoad: number;
   aoaDeg: number;
+  sideslipDeg: number;
+  verticalSpeedMps: number;
+  energyM: number;
+  dynamicPressureKpa: number;
   stalling: boolean;
   overspeed: boolean;
   fuelPct: number;
@@ -392,14 +502,21 @@ export interface HudSnapshot {
     hpPct: number;
     shieldPct: number;
     aiState: string;
+    maneuver: string;
+    trackQuality: number;
     telegraphing: boolean;
     bossPhase?: number;
-    components?: Array<{ id: string; label: string; hpPct: number; destroyed: boolean }>;
+    components?: Array<{ id: string; label: string; hpPct: number; destroyed: boolean; effect: string }>;
   } | null;
   incomingMissileWarning: boolean;
   incomingMissileDistance: number;
+  rwrThreats: RwrThreat[];
   threatTelegraph: boolean;
   inStormHazard: boolean;
+  ionInterference: number;
+  turbulenceIntensity: number;
+  inCloud: boolean;
+  lightningWarning: boolean;
   hitMarkerTimer: number;
   killBanner: string | null;
   radioMessage: string | null;
@@ -417,6 +534,9 @@ export interface HudSnapshot {
   radarContacts: RadarContact[];
   structureAlert: { name: string; hpPct: number } | null;
   tutorialHint: string | null;
+  hasWingman: boolean;
+  wingmanCommand: WingmanCommand;
+  replayAvailable: boolean;
 }
 
 export interface DebriefSummary {
@@ -429,6 +549,8 @@ export interface DebriefSummary {
   medal: 'none' | 'bronze' | 'silver' | 'gold';
   clearTimeSec: number;
   kills: number;
+  missileKills: number;
+  evasionScore: number;
   shotsFired: number;
   shotsHit: number;
   accuracyPct: number;
@@ -438,6 +560,7 @@ export interface DebriefSummary {
   optionalCompleted: number;
   newUnlock: string | null;
   reason: string;
+  replayReady: boolean;
 }
 
 export type UpgradeSlotId = 'engines' | 'airframe' | 'ordnance' | 'avionics';
@@ -466,6 +589,7 @@ export interface ControlSettings {
   sensitivity: number; // 0.5..1.8
   deadZone: number; // 0.02..0.25
   buttonScale: number; // 0.8..1.35
+  controlOpacity: number; // 0.45..1.0
   handedness: 'right' | 'left';
   invertPitch: boolean;
   coordinatedTurn: boolean;

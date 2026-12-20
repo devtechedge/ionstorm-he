@@ -28,6 +28,7 @@ interface MenuDrawersProps {
   onUnequipSlot: (slot: UpgradeSlotId) => void;
   onSetCallsign: (callsign: string) => void;
   onCalibrateGyro: () => void;
+  onRequestGyro?: () => Promise<boolean>;
   onResetProgress: () => void;
 }
 
@@ -52,6 +53,7 @@ export function MenuDrawers({
   onUnequipSlot,
   onSetCallsign,
   onCalibrateGyro,
+  onRequestGyro,
   onResetProgress,
 }: MenuDrawersProps) {
   if (!open) return null;
@@ -95,7 +97,7 @@ export function MenuDrawers({
         </div>
 
         {/* Content body */}
-        <div className="flex-1 overflow-y-auto p-4 sm:p-6">
+        <div className="flex-1 overflow-y-auto p-4 sm:p-6 touch-scroll">
           {activeTab === 'operations' && (
             <div className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
@@ -352,6 +354,18 @@ export function MenuDrawers({
                     className="mt-1 w-full accent-cyan-400"
                   />
                 </label>
+                <label className="block text-xs text-slate-300">
+                  Control Opacity ({Math.round((s.controlOpacity ?? 0.9) * 100)}%)
+                  <input
+                    type="range"
+                    min="0.45"
+                    max="1.0"
+                    step="0.05"
+                    value={s.controlOpacity ?? 0.9}
+                    onChange={(e) => onUpdateSettings({ controlOpacity: Number(e.target.value) })}
+                    className="mt-1 w-full accent-cyan-400"
+                  />
+                </label>
                 <div className="flex flex-wrap gap-2 text-xs">
                   <button
                     type="button"
@@ -380,7 +394,13 @@ export function MenuDrawers({
                 <div className="flex flex-wrap gap-2 text-xs">
                   <button
                     type="button"
-                    onClick={() => onUpdateSettings({ gyroEnabled: !s.gyroEnabled })}
+                    onClick={async () => {
+                      if (!s.gyroEnabled && onRequestGyro) {
+                        const granted = await onRequestGyro();
+                        if (!granted) return;
+                      }
+                      onUpdateSettings({ gyroEnabled: !s.gyroEnabled });
+                    }}
                     className={`min-h-[38px] rounded border px-3 ${
                       s.gyroEnabled ? 'border-cyan-400 bg-cyan-500/20 text-cyan-200' : 'border-slate-600 text-slate-300'
                     }`}
@@ -451,7 +471,7 @@ export function MenuDrawers({
                 <div>
                   <span className="block text-xs text-slate-300 mb-1">Default Camera View</span>
                   <div className="flex flex-wrap gap-1.5">
-                    {(['cockpit', 'chase', 'wing', 'tactical', 'replay'] as CameraMode[]).map((cm) => (
+                    {(['cockpit', 'chase', 'wing', 'tactical', 'orbit'] as CameraMode[]).map((cm) => (
                       <button
                         key={cm}
                         type="button"

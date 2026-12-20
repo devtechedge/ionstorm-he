@@ -13,6 +13,7 @@ import type {
   HudSnapshot,
   MissionId,
   PilotProfile,
+  ReplayUiState,
   UpgradeSlotId,
 } from './types';
 
@@ -26,6 +27,7 @@ interface GameStore {
   profile: PilotProfile;
   hud: HudSnapshot | null;
   debrief: DebriefSummary | null;
+  replay: ReplayUiState;
   webglLost: boolean;
   webglUnavailable: boolean;
 
@@ -41,10 +43,21 @@ interface GameStore {
   setCallsign: (callsign: string) => void;
   recordDebrief: (summary: DebriefSummary, creditsEarned: number) => void;
   setHud: (snapshot: HudSnapshot) => void;
+  setReplayState: (state: ReplayUiState) => void;
   clearDebrief: () => void;
   setWebglStatus: (lost: boolean, unavailable: boolean) => void;
   resetProgress: () => void;
 }
+
+const DEFAULT_REPLAY_STATE: ReplayUiState = {
+  active: false,
+  playing: false,
+  timeSec: 0,
+  durationSec: 0,
+  speed: 1,
+  camera: 'chase',
+  events: [],
+};
 
 export const useGameStore = create<GameStore>((set, get) => ({
   gameState: 'title',
@@ -54,6 +67,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
   profile: createDefaultProfile(),
   hud: null,
   debrief: null,
+  replay: DEFAULT_REPLAY_STATE,
   webglLost: false,
   webglUnavailable: false,
 
@@ -176,6 +190,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
   },
 
   setHud: (snapshot) => set({ hud: snapshot }),
+  setReplayState: (state) => set({ replay: state }),
   clearDebrief: () => set({ debrief: null }),
   setWebglStatus: (lost, unavailable) => set({ webglLost: lost, webglUnavailable: unavailable }),
 

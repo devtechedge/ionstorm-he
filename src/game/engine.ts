@@ -3,6 +3,14 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import { assignAttackTokens, createEnemyEntity, ENEMY_SPECS, stepEnemyAI } from './ai';
 import { SoundEngine } from './audio';
 import {
+  applyDirectionalDamage,
+  checkOrientedGateCrossing,
+  getComponentWorldPosition,
+  segmentPointDistanceSq,
+  testSweptComponentHit,
+} from './collision';
+import { buildMissionEnvironment, MOOD_PALETTES, type BuiltEnvironment } from './environment';
+import {
   clamp,
   createInitialAircraftState,
   DEFAULT_FLIGHT_PARAMS,
@@ -10,15 +18,25 @@ import {
   getAircraftRight,
   getAircraftUp,
   inverseRotateVecByQuat,
+  NEUTRAL_WEATHER,
   quatFromAxisAngle,
   quatMultiply,
   quatNormalize,
+  quatSlerp,
   stepFlightPhysics,
   vecDot,
   vecNormalize,
 } from './flight';
 import { FlightInputHub } from './input';
-import { createSeededRng, getMissionById, MISSIONS } from './missions';
+import {
+  computeMissionScoreBonus,
+  createDirectorState,
+  evaluateMissionWaves,
+  evaluateObjectiveGraph,
+  sampleWeather,
+  type DirectorState,
+} from './missionDirector';
+import { getMissionById, MISSIONS } from './missions';
 import {
   buildEnemyMesh,
   buildStructureMesh,
@@ -29,7 +47,13 @@ import {
   type PlayerJetRig,
 } from './models';
 import { computeEffectiveStats, computeMedal } from './profile';
-import { createProceduralTextures, type ProceduralTexturePack } from './textures';
+import { ReplayRecorder, type ReplayFrame } from './replay';
+import { createSeededRng } from './rng';
+import {
+  createProceduralTextures,
+  updateLiveMfds,
+  type ProceduralTexturePack,
+} from './textures';
 import type {
   AircraftState,
   CameraMode,
@@ -50,16 +74,19 @@ import type {
   ProjectileEntity,
   QualityPreset,
   RadarContact,
+  ReplayCameraMode,
+  ReplayUiState,
   StructureEntity,
   Vec3,
   VitalState,
   WeaponState,
+  WeatherSample,
+  WingmanCommand,
 } from './types';
 import {
-  applyDirectionalDamage,
+  buildRwrThreats,
   computeLeadPoint,
   createInitialWeaponState,
-  segmentPointDistanceSq,
   stepMissileGuidance,
   updateMissileLock,
   updateWeaponCooldowns,
@@ -82,72 +109,9 @@ interface ParticleSlot {
   color: THREE.Color;
 }
 
-interface MoodPalette {
-  zenith: number;
-  mid: number;
-  horizon: number;
-  sunColor: number;
-  sunDir: [number, number, number];
-  fogColor: number;
-  fogDensity: number;
-  hemiSky: number;
-  hemiGround: number;
-  cloudTint: number;
-}
-
-const MOOD_PALETTES: Record<MissionDef['environmentMood'], MoodPalette> = {
-  amber_dawn: {
-    zenith: 0x10284c,
-    mid: 0x265c91,
-    horizon: 0xe6a667,
-    sunColor: 0xffd89e,
-    sunDir: [0.58, 0.22, -0.78],
-    fogColor: 0x8ea2ba,
-    fogDensity: 0.00028,
-    hemiSky: 0x8ec1ef,
-    hemiGround: 0x735b49,
-    cloudTint: 0xede7e1,
-  },
-  cobalt_squall: {
-    zenith: 0x0b1a33,
-    mid: 0x1d3f6b,
-    horizon: 0x5c82a8,
-    sunColor: 0xd0e2f7,
-    sunDir: [-0.45, 0.36, -0.82],
-    fogColor: 0x3b587a,
-    fogDensity: 0.00038,
-    hemiSky: 0x7aa4d6,
-    hemiGround: 0x2c3c52,
-    cloudTint: 0xaabed4,
-  },
-  ion_dusk: {
-    zenith: 0x17143a,
-    mid: 0x353273,
-    horizon: 0xb36b8e,
-    sunColor: 0xffbc96,
-    sunDir: [0.68, 0.18, -0.7],
-    fogColor: 0x564d80,
-    fogDensity: 0.00034,
-    hemiSky: 0x928ad9,
-    hemiGround: 0x453552,
-    cloudTint: 0xd1c4db,
-  },
-  black_zenith: {
-    zenith: 0x0a1329,
-    mid: 0x1b2d56,
-    horizon: 0x6f4b82,
-    sunColor: 0xfde2b8,
-    sunDir: [-0.32, 0.22, -0.92],
-    fogColor: 0x31385e,
-    fogDensity: 0.0003,
-    hemiSky: 0x7082c4,
-    hemiGround: 0x2d2642,
-    cloudTint: 0x9ca5c4,
-  },
-};
-
 export interface EngineCallbacks {
   onHudUpdate: (snapshot: HudSnapshot) => void;
+  onReplayState?: (state: ReplayUiState) => void;
   onGameOver: (summary: DebriefSummary, creditsEarned: number) => void;
   onWebglStatus: (lost: boolean, unavailable: boolean) => void;
   onPauseRequest: () => void;
@@ -184,7 +148,7 @@ export class IonstormEngine {
   private sunLight!: THREE.DirectionalLight;
   private hemiLight!: THREE.HemisphereLight;
   private skyMat!: THREE.ShaderMaterial;
-  private cloudMesh!: THREE.InstancedMesh;
+  private envBuilt: BuiltEnvironment | null = null;
   private playerRig!: PlayerJetRig;
   private cockpitRig!: CockpitRig;
   private enemyGroup = new THREE.Group();
@@ -201,6 +165,7 @@ export class IonstormEngine {
   private flareMeshes = new Map<number, THREE.Mesh>();
   private structureMeshes = new Map<string, THREE.Group>();
   private hazardMeshes = new Map<string, THREE.Group>();
+  private telegraphBeams = new Map<string, THREE.Mesh>();
   private lightningBolts: Array<{ line: THREE.Line; timer: number }> = [];
 
   // Reusable math scratch objects (zero GC per frame)
@@ -259,10 +224,20 @@ export class IonstormEngine {
   private nextParticleIndex = 0;
 
   private selectedTargetId: string | null = null;
-  private firedWaves = new Set<string>();
+  private director: DirectorState = createDirectorState();
+  private replay = new ReplayRecorder();
+  private replayUiTimer = 0;
+  private replayFrameCache: ReplayFrame | null = null;
+  private weather: WeatherSample = NEUTRAL_WEATHER;
+  private wingmanCommand: WingmanCommand = 'engage_nearest';
+  private lastMfdUpdate = 0;
+  private lastHudSnapshot: HudSnapshot | null = null;
   private passedRings = new Set<string>();
+  private wrongDirWarnCooldown = 0;
   private score = 0;
   private kills = 0;
+  private missileKills = 0;
+  private evasionScore = 0;
   private shotsFired = 0;
   private shotsHit = 0;
   private damageTaken = 0;
@@ -274,6 +249,7 @@ export class IonstormEngine {
   private radioTimer = 0;
   private defeatDelayTimer = -1;
   private inStormHazard = false;
+  private extracted = false;
 
   private resizeObserver: ResizeObserver | null = null;
   private width = 1280;
@@ -297,7 +273,13 @@ export class IonstormEngine {
       }
     };
     this.input.onCameraCycle = () => {
-      const order: CameraMode[] = ['cockpit', 'chase', 'wing', 'tactical', 'replay'];
+      if (this.mode === 'replay') {
+        const order: ReplayCameraMode[] = ['chase', 'cockpit', 'orbit'];
+        const next = order[(order.indexOf(this.replay.camera) + 1) % order.length];
+        this.setReplayCamera(next);
+        return;
+      }
+      const order: CameraMode[] = ['cockpit', 'chase', 'wing', 'tactical', 'orbit'];
       const curIdx = order.indexOf(this.profile.settings.cameraMode);
       const next = order[(curIdx + 1) % order.length];
       this.callbacks.onCameraCycle(next);
@@ -340,19 +322,27 @@ export class IonstormEngine {
       ownerId: '',
       friendly: true,
       position: { x: 0, y: 0, z: 0 },
+      prevPosition: { x: 0, y: 0, z: 0 },
       velocity: { x: 0, y: 0, z: 0 },
       quaternion: { x: 0, y: 0, z: 0, w: 1 },
+      prevQuaternion: { x: 0, y: 0, z: 0, w: 1 },
       speed: 0,
-      maxSpeed: 400,
-      turnRate: 2.2,
+      maxSpeed: 440,
+      boostTime: WEAPON_SPECS.missile.boostDurationSec,
+      turnRate: WEAPON_SPECS.missile.turnRate,
+      navConstant: WEAPON_SPECS.missile.navConstant,
       targetId: null,
+      prevLosDir: null,
       spoofedByFlareId: null,
-      damage: 70,
+      checkedFlareIds: [],
+      damage: 82,
       life: 0,
-      maxLife: 6,
+      maxLife: 6.4,
+      seekerRange: WEAPON_SPECS.missile.seekerRange,
       seekerFovCos: 0.4,
-      proximityRadius: 14,
+      proximityRadius: 15,
       trailTimer: 0,
+      missed: false,
     }));
 
     this.flares = Array.from({ length: MAX_FLARES }, (_, i) => ({
@@ -465,38 +455,7 @@ export class IonstormEngine {
       rimLight.position.set(-900, 350, 900);
       this.scene.add(rimLight);
 
-      // Cloud deck ocean + towering cumulonimbus clusters (InstancedMesh)
-      this.buildCloudOcean();
-
-      // Distant orbital ring silhouette framing the Veyra Expanse horizon
-      const orbitalRing = new THREE.Mesh(
-        new THREE.TorusGeometry(3900, 22, 8, 64),
-        new THREE.MeshBasicMaterial({ color: 0x1a2840, transparent: true, opacity: 0.48 })
-      );
-      orbitalRing.position.set(0, 1400, -200);
-      orbitalRing.rotation.x = Math.PI * 0.44;
-      orbitalRing.rotation.z = 0.22;
-      this.scene.add(orbitalRing);
-
-      // Monumental distant orbital lift tether spire on the northern horizon
-      const horizonLift = new THREE.Group();
-      const tetherMat = new THREE.MeshStandardMaterial({
-        color: 0x1d2b44,
-        roughness: 0.65,
-        metalness: 0.6,
-      });
-      const spine = new THREE.Mesh(new THREE.CylinderGeometry(18, 42, 3400, 10), tetherMat);
-      spine.position.set(0, 1680, 0);
-      horizonLift.add(spine);
-      const collarMat = new THREE.MeshBasicMaterial({ color: 0x22d3ee, transparent: true, opacity: 0.45 });
-      for (const h of [620, 1080, 1620]) {
-        const collar = new THREE.Mesh(new THREE.TorusGeometry(68, 4.5, 6, 20), collarMat);
-        collar.rotation.x = Math.PI / 2;
-        collar.position.y = h;
-        horizonLift.add(collar);
-      }
-      horizonLift.position.set(-480, 0, -2650);
-      this.scene.add(horizonLift);
+      // Mission-specific environment is built inside loadMissionWorld via buildMissionEnvironment(mission)
 
       // Player exterior jet & cockpit interior
       this.playerRig = buildVX9Wraith(this.textures, this.isSoftwareGl);
@@ -540,79 +499,6 @@ export class IonstormEngine {
     }
   }
 
-  private buildCloudOcean(): void {
-    // Low sunlit cloud deck blanket plane below combat zone
-    const seaGeo = new THREE.PlaneGeometry(12000, 12000, 1, 1);
-    seaGeo.rotateX(-Math.PI / 2);
-    const seaMat = new THREE.MeshStandardMaterial({
-      color: 0xc2d0e2,
-      roughness: 0.94,
-      metalness: 0.02,
-    });
-    const cloudSea = new THREE.Mesh(seaGeo, seaMat);
-    cloudSea.position.y = 42;
-    this.scene.add(cloudSea);
-
-    // Wide billowing layered cumulonimbus clusters (smooth overlapping spheres)
-    const clusterCount = 46;
-    const puffsPerCluster = 4;
-    const count = clusterCount * puffsPerCluster;
-    const puffGeo = new THREE.SphereGeometry(1, 14, 10);
-    const puffMat = new THREE.MeshStandardMaterial({
-      color: 0xf0e9e0,
-      roughness: 0.96,
-      metalness: 0.0,
-      transparent: true,
-      opacity: 0.92,
-    });
-    this.cloudMesh = new THREE.InstancedMesh(puffGeo, puffMat, count);
-    const rng = createSeededRng(424242);
-    let idx = 0;
-    for (let c = 0; c < clusterCount; c++) {
-      const ang = rng() * Math.PI * 2;
-      const dist = c < 14 ? 420 + rng() * 1150 : 1250 + rng() * 2500;
-      const cx = Math.cos(ang) * dist;
-      const cz = Math.sin(ang) * dist - 650;
-      const isAnvil = c % 4 === 0;
-      const baseY = isAnvil ? 105 + rng() * 110 : 55 + rng() * 85;
-      const baseScale = isAnvil ? 155 + rng() * 95 : 130 + rng() * 115;
-
-      for (let p = 0; p < puffsPerCluster; p++) {
-        const isCrown = p === puffsPerCluster - 1 && isAnvil;
-        const ox = p === 0 ? 0 : (rng() - 0.5) * baseScale * 1.45;
-        const oz = p === 0 ? 0 : (rng() - 0.5) * baseScale * 1.25;
-        const oy = isCrown
-          ? baseScale * 0.58
-          : p === 0
-            ? 0
-            : (0.18 + rng() * 0.25) * baseScale;
-        const sx = (isCrown ? 1.15 : 1.0 + rng() * 0.55) * baseScale * (p === 0 ? 1.45 : 0.95);
-        const sz = (isCrown ? 1.0 : 0.9 + rng() * 0.5) * baseScale * (p === 0 ? 1.25 : 0.9);
-        const sy = (isCrown ? 0.42 : 0.3 + rng() * 0.16) * baseScale;
-
-        this._vec3.set(cx + ox, baseY + oy, cz + oz);
-        this._quat.setFromEuler(new THREE.Euler(0, rng() * Math.PI, 0));
-        this._scale.set(sx, sy, sz);
-        this._mat4.compose(this._vec3, this._quat, this._scale);
-        this.cloudMesh.setMatrixAt(idx, this._mat4);
-
-        // Warm lit crowns, cooler cobalt-slate underbellies
-        const hShade = clamp((oy / Math.max(1, baseScale)) * 0.5 + 0.55, 0.72, 1.0);
-        this._color.setRGB(
-          hShade * (0.98 + rng() * 0.04),
-          hShade * (0.96 + rng() * 0.03),
-          Math.min(1, hShade * (isCrown ? 0.95 : 1.04))
-        );
-        this.cloudMesh.setColorAt(idx, this._color);
-        idx++;
-      }
-    }
-    this.cloudMesh.instanceMatrix.needsUpdate = true;
-    if (this.cloudMesh.instanceColor) this.cloudMesh.instanceColor.needsUpdate = true;
-    this.cloudMesh.computeBoundingSphere();
-    this.scene.add(this.cloudMesh);
-  }
-
   private applyMood(mood: MissionDef['environmentMood']): void {
     const p = MOOD_PALETTES[mood];
     this.skyMat.uniforms.uZenith.value.setHex(p.zenith);
@@ -628,7 +514,6 @@ export class IonstormEngine {
       this.scene.fog.color.setHex(p.fogColor);
       this.scene.fog.density = p.fogDensity;
     }
-    (this.cloudMesh.material as THREE.MeshStandardMaterial).color.setHex(p.cloudTint);
   }
 
   public applyQualityPreset(preset: QualityPreset): void {
@@ -688,12 +573,19 @@ export class IonstormEngine {
   }
 
   private clearDynamicMeshes(): void {
+    if (this.envBuilt) {
+      this.scene.remove(this.envBuilt.group);
+      this.envBuilt.dispose();
+      this.envBuilt = null;
+    }
     this.enemyRigs.forEach((rig) => this.enemyGroup.remove(rig.root));
     this.enemyRigs.clear();
     this.structureMeshes.forEach((m) => this.structureGroup.remove(m));
     this.structureMeshes.clear();
     this.hazardMeshes.forEach((m) => this.structureGroup.remove(m));
     this.hazardMeshes.clear();
+    this.telegraphBeams.forEach((b) => this.structureGroup.remove(b));
+    this.telegraphBeams.clear();
     this.missileMeshes.forEach((m) => this.missileGroup.remove(m));
     this.missileMeshes.clear();
     this.flareMeshes.forEach((m) => this.flareGroup.remove(m));
@@ -705,6 +597,8 @@ export class IonstormEngine {
   private loadMissionWorld(mission: MissionDef, isTitlePreview: boolean): void {
     this.clearDynamicMeshes();
     this.applyMood(mission.environmentMood);
+    this.envBuilt = buildMissionEnvironment(mission);
+    this.scene.add(this.envBuilt.group);
     this.rng = createSeededRng(mission.seed);
 
     const eff = computeEffectiveStats(this.profile);
@@ -729,10 +623,18 @@ export class IonstormEngine {
 
     this.enemies = [];
     this.selectedTargetId = null;
-    this.firedWaves.clear();
+    this.director = createDirectorState();
+    this.replay.reset();
+    this.replayFrameCache = null;
+    this.callbacks.onReplayState?.(this.replay.getUiState());
+    this.weather = sampleWeather(mission.id, this.aircraft.position, [], 0);
+    this.wingmanCommand = 'engage_nearest';
     this.passedRings.clear();
+    this.wrongDirWarnCooldown = 0;
     this.score = 0;
     this.kills = 0;
+    this.missileKills = 0;
+    this.evasionScore = 0;
     this.shotsFired = 0;
     this.shotsHit = 0;
     this.damageTaken = 0;
@@ -740,6 +642,7 @@ export class IonstormEngine {
     this.hitstopTimer = 0;
     this.shakeTrauma = 0;
     this.defeatDelayTimer = -1;
+    this.extracted = false;
     this.killBanner = null;
     this.killBannerTimer = 0;
     this.radioMessage = null;
@@ -754,10 +657,12 @@ export class IonstormEngine {
       progress: 0,
       completed: false,
       failed: false,
+      unlocked: !o.dependsOn || o.dependsOn.length === 0,
     }));
 
     this.structures = mission.structures.map((s) => ({
       ...s,
+      normal: s.normal ?? { x: 0, y: 0, z: 1 },
       destroyed: false,
       active: s.kind !== 'extraction_gate',
     }));
@@ -771,6 +676,7 @@ export class IonstormEngine {
     this.hazards = mission.hazards.map((h) => ({
       ...h,
       pulseTimer: 2 + this.rng() * 4,
+      telegraphTimer: 0,
       activeFlash: 0,
     }));
     this.hazards.forEach((hz) => {
@@ -807,6 +713,22 @@ export class IonstormEngine {
       grp.add(wisp);
       this.structureGroup.add(grp);
       this.hazardMeshes.set(hz.id, grp);
+
+      if (hz.kind === 'lightning_cell') {
+        const beam = new THREE.Mesh(
+          new THREE.CylinderGeometry(3.2, 16, hz.height * 1.15, 8, 1, true),
+          new THREE.MeshBasicMaterial({
+            color: 0x7dd3fc,
+            transparent: true,
+            opacity: 0.0,
+            side: THREE.DoubleSide,
+            depthWrite: false,
+          })
+        );
+        beam.position.set(hz.position.x, hz.position.y, hz.position.z);
+        this.structureGroup.add(beam);
+        this.telegraphBeams.set(hz.id, beam);
+      }
     });
 
     // Sync initial visual position of player jet
@@ -827,7 +749,7 @@ export class IonstormEngine {
       this.spawnSingleEnemy('shielded', 'AEG-03', { x: -240, y: 655, z: -220 }, 2, false, false);
       this.updateCamera(FIXED_DT);
     } else {
-      this.evaluateWaves();
+      this.evaluateWaves(0);
     }
   }
 
@@ -872,41 +794,40 @@ export class IonstormEngine {
     }
   }
 
-  private evaluateWaves(): void {
-    for (const wave of this.activeMission.waves) {
-      if (this.firedWaves.has(wave.id)) continue;
-      let fire = false;
-      if (wave.trigger === 'start') fire = true;
-      if (wave.trigger === 'time' && this.elapsedMissionSec >= wave.triggerValue) fire = true;
-      if (wave.trigger === 'kills' && this.kills >= wave.triggerValue) fire = true;
-
-      if (fire) {
-        this.firedWaves.add(wave.id);
-        this.radioMessage = wave.announcement;
-        this.radioTimer = 5.5;
-        const fwd = getAircraftForward(this.aircraft.quaternion);
-        const right = getAircraftRight(this.aircraft.quaternion);
-        let idx = 0;
-        for (const group of wave.enemies) {
-          for (let i = 0; i < group.count; i++) {
-            const angle = this.rng() * Math.PI * 2;
-            const spread = (i === 0 ? 0.25 : 0.7 + this.rng() * 0.4) * group.spreadRadius;
-            const dist = group.distanceAhead;
-            const spawnPos: Vec3 = {
-              x: this.aircraft.position.x + fwd.x * dist + right.x * Math.cos(angle) * spread,
-              y: clamp(this.aircraft.position.y + group.altitudeOffset + (this.rng() - 0.5) * 60, 260, 1650),
-              z: this.aircraft.position.z + fwd.z * dist + right.z * Math.cos(angle) * spread,
-            };
-            const callsign = `${group.callsignPrefix}-${i + 1}`;
-            this.spawnSingleEnemy(
-              group.archetype,
-              callsign,
-              spawnPos,
-              idx++,
-              Boolean(group.isFriendly),
-              Boolean(group.isObjectiveTarget)
-            );
-          }
+  private evaluateWaves(dt: number): void {
+    const ready = evaluateMissionWaves(
+      this.activeMission,
+      this.director,
+      this.elapsedMissionSec,
+      this.kills,
+      this.objectives,
+      dt
+    );
+    for (const wave of ready) {
+      this.radioMessage = wave.announcement;
+      this.radioTimer = 5.5;
+      const fwd = getAircraftForward(this.aircraft.quaternion);
+      const right = getAircraftRight(this.aircraft.quaternion);
+      let idx = 0;
+      for (const group of wave.enemies) {
+        for (let i = 0; i < group.count; i++) {
+          const angle = this.rng() * Math.PI * 2;
+          const spread = (i === 0 ? 0.25 : 0.7 + this.rng() * 0.4) * group.spreadRadius;
+          const dist = group.distanceAhead;
+          const spawnPos: Vec3 = {
+            x: this.aircraft.position.x + fwd.x * dist + right.x * Math.cos(angle) * spread,
+            y: clamp(this.aircraft.position.y + group.altitudeOffset + (this.rng() - 0.5) * 60, 260, 1650),
+            z: this.aircraft.position.z + fwd.z * dist + right.z * Math.cos(angle) * spread,
+          };
+          const callsign = `${group.callsignPrefix}-${i + 1}`;
+          this.spawnSingleEnemy(
+            group.archetype,
+            callsign,
+            spawnPos,
+            idx++,
+            Boolean(group.isFriendly),
+            Boolean(group.isObjectiveTarget)
+          );
         }
       }
     }
@@ -961,20 +882,31 @@ export class IonstormEngine {
     slot.ownerId = ownerId;
     slot.friendly = friendly;
     slot.position = { ...pos };
+    slot.prevPosition = { ...pos };
     slot.quaternion = { ...quat };
+    slot.prevQuaternion = { ...quat };
     const fwd = getAircraftForward(quat);
     slot.speed = initialSpeed;
-    slot.maxSpeed = friendly ? WEAPON_SPECS.missile.maxSpeed : 265;
-    slot.turnRate = friendly ? WEAPON_SPECS.missile.turnRate : 1.48;
+    slot.maxSpeed = friendly ? WEAPON_SPECS.missile.maxSpeed : 285;
+    slot.boostTime = friendly ? WEAPON_SPECS.missile.boostDurationSec : 1.15;
+    slot.turnRate = friendly ? WEAPON_SPECS.missile.turnRate : 1.62;
+    slot.navConstant = friendly ? WEAPON_SPECS.missile.navConstant : 2.8;
     slot.velocity = { x: fwd.x * initialSpeed, y: fwd.y * initialSpeed, z: fwd.z * initialSpeed };
     slot.targetId = targetId;
+    slot.prevLosDir = null;
     slot.spoofedByFlareId = null;
+    slot.checkedFlareIds = [];
     slot.damage = friendly ? WEAPON_SPECS.missile.damage : 24;
     slot.life = 0;
     slot.maxLife = friendly ? WEAPON_SPECS.missile.maxLife : 5.4;
+    slot.seekerRange = friendly ? WEAPON_SPECS.missile.seekerRange : 1450;
     slot.seekerFovCos = friendly ? 0.35 : 0.45;
     slot.proximityRadius = friendly ? WEAPON_SPECS.missile.proximityRadius : 16;
     slot.trailTimer = 0;
+    slot.missed = false;
+    if (friendly && ownerId === 'player') {
+      this.replay.recordEvent(this.elapsedMissionSec, 'missile_launch', 'MSL LAUNCH');
+    }
 
     const mesh = new THREE.Mesh(
       new THREE.CylinderGeometry(0.45, 0.55, 5.2, 6).rotateX(Math.PI / 2),
@@ -1017,13 +949,13 @@ export class IonstormEngine {
       p.active = true;
       p.pos.set(pos.x, pos.y, pos.z);
       p.vel.set(
-        (Math.random() - 0.5) * speed,
-        (Math.random() - 0.5) * speed,
-        (Math.random() - 0.5) * speed
+        (this.rng() - 0.5) * speed,
+        (this.rng() - 0.5) * speed,
+        (this.rng() - 0.5) * speed
       );
       p.life = 0;
-      p.maxLife = 0.35 + Math.random() * 0.45;
-      p.scale = scale * (0.65 + Math.random() * 0.9);
+      p.maxLife = 0.35 + this.rng() * 0.45;
+      p.scale = scale * (0.65 + this.rng() * 0.9);
       p.color.setHex(colorHex);
     }
   }
@@ -1119,12 +1051,17 @@ export class IonstormEngine {
       this.radioTimer -= dt;
       if (this.radioTimer <= 0) this.radioMessage = null;
     }
+    this.wrongDirWarnCooldown = Math.max(0, this.wrongDirWarnCooldown - dt);
 
     const eff = computeEffectiveStats(this.profile);
     const input = this.input.sample(this.profile.settings, dt);
     if (input.cycleTarget) this.cycleTarget();
+    if (input.wingmanCommand) this.setWingmanCommand(input.wingmanCommand);
 
-    // Update flight physics with pilot upgrade modifiers
+    // Sample deterministic weather (wind shear, turbulence, cloud visibility, ion interference)
+    this.weather = sampleWeather(this.activeMission.id, this.aircraft.position, this.hazards, this.simTime);
+
+    // Update flight physics with pilot upgrade modifiers and weather sample
     const flightParams = {
       ...DEFAULT_FLIGHT_PARAMS,
       maxSpeed: DEFAULT_FLIGHT_PARAMS.maxSpeed * eff.maxSpeedMult,
@@ -1143,7 +1080,8 @@ export class IonstormEngine {
         stallProtect: this.profile.settings.stallProtect,
       },
       flightParams,
-      dt
+      dt,
+      this.weather
     );
 
     // Shield regeneration & shield burst
@@ -1155,8 +1093,8 @@ export class IonstormEngine {
       this.vitals.shield = Math.min(this.vitals.maxShield, this.vitals.shield + 6.5 * dt);
     }
 
-    // Update weapons
-    updateWeaponCooldowns(this.weapons, dt, eff.cannonHeatCapMult);
+    // Update weapons (with ion interference penalty)
+    updateWeaponCooldowns(this.weapons, dt, eff.cannonHeatCapMult, this.weather.ionInterference);
     const fwd = getAircraftForward(this.aircraft.quaternion);
     const right = getAircraftRight(this.aircraft.quaternion);
 
@@ -1175,7 +1113,8 @@ export class IonstormEngine {
       selectedEnemy?.position ?? null,
       Boolean(selectedEnemy?.cloakActive),
       dt,
-      eff.lockSpeedMult
+      eff.lockSpeedMult,
+      this.weather.ionInterference
     );
 
     // Fire nose cannon
@@ -1200,12 +1139,21 @@ export class IonstormEngine {
         }
       }
       const sp = WEAPON_SPECS.cannon.muzzleSpeed + this.aircraft.airspeed * 0.45;
+      const spread = WEAPON_SPECS.cannon.spreadRad;
+      const up = getAircraftUp(this.aircraft.quaternion);
+      const jx = (this.rng() - 0.5) * spread;
+      const jy = (this.rng() - 0.5) * spread;
+      const finalDir = vecNormalize({
+        x: shotDir.x + right.x * jx + up.x * jy,
+        y: shotDir.y + right.y * jx + up.y * jy,
+        z: shotDir.z + right.z * jx + up.z * jy,
+      });
       this.spawnProjectile(
         'player',
         true,
         'cannon',
         muzzlePos,
-        { x: shotDir.x * sp, y: shotDir.y * sp, z: shotDir.z * sp },
+        { x: finalDir.x * sp, y: finalDir.y * sp, z: finalDir.z * sp },
         WEAPON_SPECS.cannon.damage,
         WEAPON_SPECS.cannon.shieldMultiplier,
         WEAPON_SPECS.cannon.maxLife,
@@ -1289,8 +1237,8 @@ export class IonstormEngine {
       this.audio.playIon();
     }
 
-    // Engine afterburner trail particles
-    if (this.aircraft.afterburner && Math.random() < 0.45) {
+    // Engine afterburner trail & high-G wingtip contrails
+    if (this.aircraft.afterburner && this.rng() < 0.45) {
       this.spawnBurst(
         {
           x: this.aircraft.position.x - fwd.x * 7,
@@ -1303,16 +1251,38 @@ export class IonstormEngine {
         1.1
       );
     }
+    if ((Math.abs(this.aircraft.gLoad) > 3.2 || this.aircraft.afterburner) && this.rng() < 0.32) {
+      for (const side of [-1, 1]) {
+        this.spawnBurst(
+          {
+            x: this.aircraft.position.x + right.x * side * 6.8 - fwd.x * 2.4,
+            y: this.aircraft.position.y + right.y * side * 6.8 - fwd.y * 2.4,
+            z: this.aircraft.position.z + right.z * side * 6.8 - fwd.z * 2.4,
+          },
+          1,
+          0xdbeafe,
+          3.5,
+          0.65
+        );
+      }
+    }
 
-    // Update hazards (lightning strikes & ion storms)
+    // Update hazards (lightning telegraphs, strikes & ion storms)
     this.inStormHazard = false;
     for (const hz of this.hazards) {
       hz.pulseTimer -= dt;
       hz.activeFlash = Math.max(0, hz.activeFlash - dt);
-      if (hz.kind === 'lightning_cell' && hz.pulseTimer <= 0) {
-        hz.pulseTimer = 4.5 + this.rng() * 5.0;
-        hz.activeFlash = 0.35;
-        this.spawnLightningBolt(hz.position);
+      if (hz.kind === 'lightning_cell') {
+        if (hz.telegraphTimer > 0) {
+          hz.telegraphTimer -= dt;
+          if (hz.telegraphTimer <= 0) {
+            hz.activeFlash = 0.35;
+            hz.pulseTimer = 4.5 + this.rng() * 5.0;
+            this.spawnLightningBolt(hz.position);
+          }
+        } else if (hz.pulseTimer <= 0) {
+          hz.telegraphTimer = 1.15;
+        }
       }
       const distHz = Math.hypot(this.aircraft.position.x - hz.position.x, this.aircraft.position.z - hz.position.z);
       if (distHz < hz.radius && Math.abs(this.aircraft.position.y - hz.position.y) < hz.height * 0.6) {
@@ -1325,7 +1295,7 @@ export class IonstormEngine {
       }
     }
 
-    // Update structures & ring/extraction checks
+    // Update structures & oriented ring/extraction plane-crossing checks
     this.updateStructures(dt);
 
     // Update AI & enemy attack token pool
@@ -1333,22 +1303,73 @@ export class IonstormEngine {
     assignAttackTokens(this.enemies, maxTokens);
 
     const alivePlatform = this.structures.find((s) => s.kind === 'platform' && !s.destroyed);
+    const liveHarvester = this.structures.find((s) => s.kind === 'harvester' && !s.destroyed);
     for (let i = this.enemies.length - 1; i >= 0; i--) {
       const e = this.enemies[i];
       let targetPos = this.aircraft.position;
       let targetVel = this.aircraft.velocity;
       if (e.isFriendly) {
-        const hostile = this.enemies.find((o) => !o.isFriendly && o.koTimer <= 0);
-        if (hostile) {
-          targetPos = hostile.position;
-          targetVel = hostile.velocity;
+        if (this.wingmanCommand === 'regroup') {
+          const rightP = getAircraftRight(this.aircraft.quaternion);
+          const fwdP = getAircraftForward(this.aircraft.quaternion);
+          targetPos = {
+            x: this.aircraft.position.x + rightP.x * 48 - fwdP.x * 28,
+            y: this.aircraft.position.y + 8,
+            z: this.aircraft.position.z + rightP.z * 48 - fwdP.z * 28,
+          };
+          targetVel = this.aircraft.velocity;
+        } else if (this.wingmanCommand === 'attack_target' && selectedEnemy) {
+          targetPos = selectedEnemy.position;
+          targetVel = selectedEnemy.velocity;
+        } else if (this.wingmanCommand === 'cover_me') {
+          const threat = this.enemies
+            .filter((o) => !o.isFriendly && o.koTimer <= 0)
+            .sort((a, b) => {
+              const da = Math.hypot(a.position.x - this.aircraft.position.x, a.position.z - this.aircraft.position.z);
+              const db = Math.hypot(b.position.x - this.aircraft.position.x, b.position.z - this.aircraft.position.z);
+              return da - db;
+            })[0];
+          if (threat) {
+            targetPos = threat.position;
+            targetVel = threat.velocity;
+          }
+        } else if (this.wingmanCommand === 'defend_objective' && (alivePlatform || liveHarvester)) {
+          const anchor = alivePlatform || liveHarvester!;
+          const threat = this.enemies
+            .filter((o) => !o.isFriendly && o.koTimer <= 0)
+            .sort((a, b) => {
+              const da = Math.hypot(a.position.x - anchor.position.x, a.position.z - anchor.position.z);
+              const db = Math.hypot(b.position.x - anchor.position.x, b.position.z - anchor.position.z);
+              return da - db;
+            })[0];
+          targetPos = threat ? threat.position : anchor.position;
+          targetVel = threat ? threat.velocity : { x: 0, y: 0, z: 0 };
+        } else {
+          const nearestHostile = this.enemies
+            .filter((o) => !o.isFriendly && o.koTimer <= 0)
+            .sort((a, b) => {
+              const da = Math.hypot(a.position.x - e.position.x, a.position.z - e.position.z);
+              const db = Math.hypot(b.position.x - e.position.x, b.position.z - e.position.z);
+              return da - db;
+            })[0];
+          if (nearestHostile) {
+            targetPos = nearestHostile.position;
+            targetVel = nearestHostile.velocity;
+          }
         }
       } else if (alivePlatform && e.id.charCodeAt(e.id.length - 1) % 3 === 0) {
         targetPos = alivePlatform.position;
         targetVel = { x: 0, y: 0, z: 0 };
       }
 
-      const decision = stepEnemyAI(e, targetPos, targetVel, this.enemies, dt, this.simTime);
+      // Check incoming missile aimed at this craft for flare/evasion AI
+      const incomingForEnemy = this.missiles.find((m) => m.active && m.targetId === e.id && m.friendly !== Boolean(e.isFriendly));
+
+      const decision = stepEnemyAI(e, targetPos, targetVel, this.enemies, dt, this.simTime, {
+        incomingMissilePos: incomingForEnemy?.position ?? null,
+        wingmanCommand: e.isFriendly ? this.wingmanCommand : null,
+        ionInterference: this.weather.ionInterference,
+      });
       if (decision.bossPhaseChanged) {
         this.radioMessage = `Archon-IX entering Phase ${e.bossPhase}! Watch storm discharges.`;
         this.radioTimer = 4.2;
@@ -1357,6 +1378,10 @@ export class IonstormEngine {
         this.hitstopTimer = 0.06;
         this.shakeTrauma = 0.65;
         this.audio.playExplosion(true);
+        this.replay.recordEvent(this.elapsedMissionSec, 'boss_phase', `PHASE ${e.bossPhase}`);
+      }
+      if (decision.deployFlare) {
+        this.spawnFlare(Boolean(e.isFriendly), e.position, e.velocity);
       }
 
       if (decision.fireProjectile) {
@@ -1428,8 +1453,37 @@ export class IonstormEngine {
       }
     }
 
-    this.evaluateWaves();
+    this.evaluateWaves(dt);
     this.evaluateObjectives();
+
+    // Record bounded replay ring buffer frame (~15 Hz)
+    this.replay.maybeRecordFrame(dt, () => ({
+      timeSec: this.elapsedMissionSec,
+      playerPos: { ...this.aircraft.position },
+      playerQuat: { ...this.aircraft.quaternion },
+      afterburner: this.aircraft.afterburner,
+      rollInput: this.aircraft.controlSurfaceRoll,
+      pitchInput: this.aircraft.controlSurfacePitch,
+      throttle: this.aircraft.throttle,
+      enemies: this.enemies.map((e) => ({
+        id: e.id,
+        archetype: e.archetype,
+        isFriendly: Boolean(e.isFriendly),
+        pos: { ...e.position },
+        quat: { ...e.quaternion },
+        hpRatio: clamp(e.hp / Math.max(1, e.maxHp), 0, 1),
+        shieldRatio: e.maxShield > 0 ? clamp(e.shield / e.maxShield, 0, 1) : 0,
+        cloakActive: e.cloakActive,
+      })),
+      missiles: this.missiles
+        .filter((m) => m.active)
+        .map((m) => ({
+          id: m.id,
+          friendly: m.friendly,
+          pos: { ...m.position },
+          quat: { ...m.quaternion },
+        })),
+    }));
 
     // Update continuous Web Audio synthesizer
     const incomingMissile = this.missiles.some((m) => m.active && !m.friendly && m.targetId === 'player');
@@ -1450,20 +1504,21 @@ export class IonstormEngine {
 
     for (const st of this.structures) {
       if (st.kind === 'relay_ring' && !this.passedRings.has(st.id)) {
-        const d = Math.hypot(
-          this.aircraft.position.x - st.position.x,
-          this.aircraft.position.y - st.position.y,
-          this.aircraft.position.z - st.position.z
-        );
-        if (d < st.radius + 14) {
+        const cross = checkOrientedGateCrossing(this.aircraft.prevPosition, this.aircraft.position, st, 12);
+        if (cross.crossed) {
           this.passedRings.add(st.id);
           this.score += 150;
           this.radioMessage = `${st.name} cleared.`;
           this.radioTimer = 2.6;
           this.spawnBurst(st.position, 14, 0x22d3ee, 95, 2.2);
           this.audio.playHit(true);
+          this.replay.recordEvent(this.elapsedMissionSec, 'gate_clear', st.name);
           const mesh = this.structureMeshes.get(st.id);
           if (mesh) mesh.visible = false;
+        } else if (cross.wrongDirection && this.wrongDirWarnCooldown <= 0) {
+          this.wrongDirWarnCooldown = 2.5;
+          this.radioMessage = `Reverse transit on ${st.name} — approach from south!`;
+          this.radioTimer = 2.8;
         }
       }
 
@@ -1475,13 +1530,16 @@ export class IonstormEngine {
           mesh.rotation.z += dt * (allPrimaryDone ? 1.4 : 0.2);
         }
         if (allPrimaryDone) {
-          const d = Math.hypot(
+          const cross = checkOrientedGateCrossing(this.aircraft.prevPosition, this.aircraft.position, st, 22);
+          const dist = Math.hypot(
             this.aircraft.position.x - st.position.x,
             this.aircraft.position.y - st.position.y,
             this.aircraft.position.z - st.position.z
           );
-          if (d < st.radius + 26) {
+          if (cross.crossed || dist < st.radius * 0.72) {
+            this.extracted = true;
             this.score += 500;
+            this.replay.recordEvent(this.elapsedMissionSec, 'gate_clear', 'EXTRACTED');
             this.finishMission(true, 'Extraction gate reached. Veyra corridor secured.');
           }
         }
@@ -1511,13 +1569,19 @@ export class IonstormEngine {
       p.position.z += p.velocity.z * dt;
 
       if (p.friendly) {
-        // Test against enemy craft & components
+        // Test against enemy craft & rotated components (swept segment test)
         let hit = false;
         for (const e of this.enemies) {
           if (e.isFriendly || e.koTimer > 0) continue;
+          const compHit = testSweptComponentHit(p.prevPosition, p.position, p.radius, e);
+          if (compHit) {
+            this.damageEnemy(e, p.prevPosition, p.position, p.damage, p.shieldMultiplier, p.ownerId === 'player', false, compHit.id);
+            hit = true;
+            break;
+          }
           const hitRad = e.radius + p.radius;
           if (segmentPointDistanceSq(p.prevPosition, p.position, e.position) <= hitRad * hitRad) {
-            this.damageEnemy(e, p.prevPosition, p.damage, p.shieldMultiplier, p.ownerId === 'player');
+            this.damageEnemy(e, p.prevPosition, p.position, p.damage, p.shieldMultiplier, p.ownerId === 'player', false, null);
             hit = true;
             break;
           }
@@ -1594,7 +1658,13 @@ export class IonstormEngine {
         }
       }
 
-      stepMissileGuidance(m, targetPos, targetVel, this.flares, dt);
+      const wasSpoofed = m.spoofedByFlareId !== null;
+      stepMissileGuidance(m, targetPos, targetVel, this.flares, dt, this.rng);
+      if (!wasSpoofed && m.spoofedByFlareId !== null && !m.friendly && m.ownerId !== 'player') {
+        this.evasionScore += 110;
+        this.radioMessage = 'Missile spoofed by decoy flares!';
+        this.radioTimer = 2.0;
+      }
       m.trailTimer += dt;
       if (m.trailTimer > 0.04) {
         m.trailTimer = 0;
@@ -1607,7 +1677,7 @@ export class IonstormEngine {
           if (e.isFriendly || e.koTimer > 0) continue;
           const d = Math.hypot(m.position.x - e.position.x, m.position.y - e.position.y, m.position.z - e.position.z);
           if (d <= e.radius + m.proximityRadius) {
-            this.damageEnemy(e, m.position, m.damage, 1.25, m.ownerId === 'player');
+            this.damageEnemy(e, m.prevPosition, m.position, m.damage, 1.25, m.ownerId === 'player', true, null);
             this.spawnBurst(m.position, 18, 0xf5a524, 150, 2.8);
             detonate = true;
             break;
@@ -1645,6 +1715,9 @@ export class IonstormEngine {
       }
 
       if (detonate) {
+        if (!m.friendly && m.missed) {
+          this.evasionScore += 65;
+        }
         m.active = false;
         const mesh = this.missileMeshes.get(m.id);
         if (mesh) {
@@ -1658,32 +1731,37 @@ export class IonstormEngine {
   private damageEnemy(
     e: EnemyEntity,
     fromPos: Vec3,
+    hitPos: Vec3,
     rawDamage: number,
     shieldMult: number,
-    fromPlayer: boolean
+    fromPlayer: boolean,
+    fromMissile: boolean,
+    hitComponentId: string | null
   ): void {
-    // Check if shot destroys a boss/guardian component first
-    for (const comp of e.components) {
-      if (comp.destroyed) continue;
-      const worldComp = {
-        x: e.position.x + comp.offset.x,
-        y: e.position.y + comp.offset.y,
-        z: e.position.z + comp.offset.z,
-      };
-      if (Math.hypot(fromPos.x - worldComp.x, fromPos.y - worldComp.y, fromPos.z - worldComp.z) < 28) {
-        comp.hp = Math.max(0, comp.hp - rawDamage * 0.85);
-        if (comp.hp <= 0) {
-          comp.destroyed = true;
-          this.score += 450;
-          this.radioMessage = `${comp.label} disabled!`;
-          this.radioTimer = 3.2;
-          this.spawnBurst(worldComp, 24, 0xf43f5e, 165, 3.4);
-          this.audio.playExplosion(true);
-          const rig = this.enemyRigs.get(e.id);
-          const cm = rig?.componentMeshes.get(comp.id);
-          if (cm) cm.visible = false;
-        }
-        break;
+    // Apply rotated component hitbox damage first (boss generators / guardian turrets)
+    const comp = hitComponentId
+      ? e.components.find((c) => c.id === hitComponentId && !c.destroyed)
+      : testSweptComponentHit(fromPos, hitPos, 8, e);
+    if (comp) {
+      const worldComp = getComponentWorldPosition(e.position, e.quaternion, comp.offset);
+      comp.hp = Math.max(0, comp.hp - rawDamage * 0.9);
+      this.spawnBurst(worldComp, 7, 0xf59e0b, 95, 1.8);
+      if (comp.hp <= 0) {
+        comp.destroyed = true;
+        this.score += 450;
+        this.radioMessage =
+          comp.effect === 'shield_regen'
+            ? `${comp.label} destroyed — shield regen crippled!`
+            : comp.effect === 'fire_rate'
+              ? `${comp.label} destroyed — weapon cadence reduced!`
+              : `${comp.label} disabled!`;
+        this.radioTimer = 3.4;
+        this.spawnBurst(worldComp, 26, 0xf43f5e, 165, 3.4);
+        this.audio.playExplosion(true);
+        this.replay.recordEvent(this.elapsedMissionSec, 'hit', comp.label);
+        const rig = this.enemyRigs.get(e.id);
+        const cm = rig?.componentMeshes.get(comp.id);
+        if (cm) cm.visible = false;
       }
     }
 
@@ -1703,16 +1781,20 @@ export class IonstormEngine {
     e.shield = Math.max(0, e.shield - res.shieldDamage);
     e.hitFlash = 0.08;
 
-    this.spawnBurst(e.position, res.shieldDamage > 0 ? 5 : 6, res.shieldDamage > 0 ? 0xe879f9 : 0xf5a524, 75, 1.5);
+    this.spawnBurst(hitPos, res.shieldDamage > 0 ? 5 : 6, res.shieldDamage > 0 ? 0xe879f9 : 0xf5a524, 75, 1.5);
     if (fromPlayer) {
       this.shotsHit++;
       this.hitMarkerTimer = 0.14;
       this.audio.playHit(res.shieldDamage > 0);
+      if (fromMissile) {
+        this.replay.recordEvent(this.elapsedMissionSec, 'hit', `MSL HIT ${e.callsign}`);
+      }
     }
 
     if (e.hp <= 0 && e.koTimer <= 0) {
       e.koTimer = e.archetype === 'boss_archon' ? 1.1 : 0.42;
       this.kills++;
+      if (fromMissile && fromPlayer) this.missileKills++;
       this.score += e.scoreValue;
       this.killBanner = `${e.callsign} DOWN +${e.scoreValue}`;
       this.killBannerTimer = 2.6;
@@ -1721,6 +1803,7 @@ export class IonstormEngine {
       this.spawnBurst(e.position, e.archetype === 'boss_archon' ? 42 : 22, 0xf5a524, 210, e.archetype === 'boss_archon' ? 5.2 : 2.9);
       this.audio.playExplosion(e.archetype === 'boss_archon' || e.archetype === 'guardian');
       this.triggerHaptic(e.archetype === 'boss_archon' ? [60, 40, 120] : 50);
+      this.replay.recordEvent(this.elapsedMissionSec, 'kill', `${e.callsign} KO`);
     }
   }
 
@@ -1747,6 +1830,7 @@ export class IonstormEngine {
       };
       this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.24);
       this.triggerHaptic(40);
+      this.replay.recordEvent(this.elapsedMissionSec, 'damage', 'HIT TAKEN');
     }
     if (this.vitals.hull <= 0) {
       this.vitals.alive = false;
@@ -1756,37 +1840,22 @@ export class IonstormEngine {
   }
 
   private evaluateObjectives(): void {
-    let allPrimaryComplete = true;
-    for (const obj of this.objectives) {
-      if (obj.kind === 'pass_gates') {
-        obj.progress = this.passedRings.size;
-        obj.completed = obj.progress >= obj.targetValue;
-      } else if (obj.kind === 'destroy_count') {
-        obj.progress = this.kills;
-        obj.completed = obj.progress >= obj.targetValue;
-      } else if (obj.kind === 'defend_structure') {
-        const plat = this.structures.find((s) => s.kind === 'platform');
-        obj.progress = plat && !plat.destroyed ? 1 : 0;
-        obj.completed = Boolean(plat && !plat.destroyed && this.kills >= (this.objectives.find((x) => x.kind === 'destroy_count')?.targetValue ?? 9));
-        obj.failed = Boolean(plat?.destroyed);
-      } else if (obj.kind === 'destroy_structure') {
-        const harv = this.structures.find((s) => s.kind === 'harvester');
-        obj.progress = harv?.destroyed ? 1 : 0;
-        obj.completed = Boolean(harv?.destroyed);
-      } else if (obj.kind === 'defeat_boss') {
-        const bossAlive = this.enemies.some((e) => e.archetype === 'boss_archon' && e.hp > 0);
-        const bossSpawned = this.firedWaves.size > 0;
-        obj.progress = bossSpawned && !bossAlive ? 1 : 0;
-        obj.completed = obj.progress >= 1;
-      } else if (obj.kind === 'extract') {
-        obj.progress = 0;
-      }
-
-      if (!obj.optional && !obj.completed) allPrimaryComplete = false;
+    const bossAlive = this.enemies.some((e) => e.archetype === 'boss_archon' && e.hp > 0);
+    const bossSpawned = this.director.firedWaves.size > 0;
+    const res = evaluateObjectiveGraph(
+      this.objectives,
+      this.passedRings.size,
+      this.kills,
+      this.structures,
+      bossSpawned,
+      bossAlive,
+      this.extracted
+    );
+    if (res.anyPrimaryFailed && res.failReason) {
+      this.finishMission(false, res.failReason);
+      return;
     }
-
-    // Missions without an extraction gate finish automatically once all primary objectives complete
-    if (allPrimaryComplete && !this.objectives.some((o) => o.kind === 'extract')) {
+    if (res.allPrimaryComplete && !this.objectives.some((o) => o.kind === 'extract')) {
       this.finishMission(true, 'All primary objectives complete. Sector secured.');
     }
   }
@@ -1799,20 +1868,37 @@ export class IonstormEngine {
     if (victory) this.audio.playVictory();
     else this.audio.playDefeat();
 
-    const medal = computeMedal(victory, this.score, this.activeMission.medalThresholds);
-    const creditsEarned = victory ? Math.round(this.score * 0.25 + (medal === 'gold' ? 280 : medal === 'silver' ? 160 : 80)) : Math.round(this.score * 0.08);
     const optionalCompleted = this.objectives.filter((o) => o.optional && o.completed).length;
+    const bonus = computeMissionScoreBonus({
+      shotsFired: this.shotsFired,
+      shotsHit: this.shotsHit,
+      missileKills: this.missileKills,
+      evasionScore: this.evasionScore,
+      damageTaken: this.damageTaken,
+      clearTimeSec: this.elapsedMissionSec,
+      parTimeSec: this.activeMission.medalThresholds.parTimeSec,
+      optionalCompleted,
+      victory,
+    });
+    const finalScore = Math.round(this.score + bonus);
+
+    const medal = computeMedal(victory, finalScore, this.activeMission.medalThresholds);
+    const creditsEarned = victory
+      ? Math.round(finalScore * 0.25 + (medal === 'gold' ? 280 : medal === 'silver' ? 160 : 80))
+      : Math.round(finalScore * 0.08);
 
     const summary: DebriefSummary = {
       missionId: this.activeMission.id,
       missionCode: this.activeMission.code,
       missionTitle: this.activeMission.title,
       victory,
-      score: Math.round(this.score),
-      bestScore: Math.round(Math.max(this.score, this.profile.missionRecords[this.activeMission.id].bestScore)),
+      score: finalScore,
+      bestScore: Math.round(Math.max(finalScore, this.profile.missionRecords[this.activeMission.id].bestScore)),
       medal,
       clearTimeSec: Math.round(this.elapsedMissionSec),
       kills: this.kills,
+      missileKills: this.missileKills,
+      evasionScore: Math.round(this.evasionScore),
       shotsFired: this.shotsFired,
       shotsHit: this.shotsHit,
       accuracyPct: this.shotsFired > 0 ? Math.min(100, Math.round((this.shotsHit / this.shotsFired) * 100)) : 0,
@@ -1822,20 +1908,78 @@ export class IonstormEngine {
       optionalCompleted,
       newUnlock: victory && this.activeMission.unlockReward ? this.activeMission.unlockReward : null,
       reason,
+      replayReady: this.replay.hasData(),
     };
 
     this.callbacks.onGameOver(summary, creditsEarned);
   }
 
-  private updateVisuals(dt: number): void {
+  private updateVisuals(dt: number, alpha: number): void {
+    // Animate mission landmarks & lightning telegraph beams
+    if (this.envBuilt) {
+      for (let i = 0; i < this.envBuilt.animatedParts.length; i++) {
+        this.envBuilt.animatedParts[i].rotation.z += dt * (i % 2 === 0 ? 0.25 : -0.18);
+      }
+      if (this.scene.fog instanceof THREE.FogExp2 && this.mode === 'playing') {
+        const targetDensity = this.envBuilt.baseFogDensity / Math.max(0.45, this.weather.visibilityMult);
+        this.scene.fog.density += (targetDensity - this.scene.fog.density) * Math.min(1, dt * 2.5);
+      }
+    }
+    for (const hz of this.hazards) {
+      const beam = this.telegraphBeams.get(hz.id);
+      if (!beam) continue;
+      const mat = beam.material as THREE.MeshBasicMaterial;
+      if (hz.telegraphTimer > 0) {
+        const pulse = 0.55 + Math.sin(this.simTime * 34) * 0.35;
+        mat.opacity = 0.22 + (1 - hz.telegraphTimer / 1.15) * 0.35 * pulse;
+        beam.visible = true;
+      } else {
+        mat.opacity = 0;
+        beam.visible = false;
+      }
+    }
+
+    // If watching recorded replay, render directly from interpolated ReplayFrame
+    if (this.mode === 'replay' && this.replayFrameCache) {
+      const rf = this.replayFrameCache;
+      this.playerRig.root.position.set(rf.playerPos.x, rf.playerPos.y, rf.playerPos.z);
+      this.playerRig.root.quaternion.set(rf.playerQuat.x, rf.playerQuat.y, rf.playerQuat.z, rf.playerQuat.w);
+      this.playerRig.leftAileron.rotation.x = rf.rollInput * 0.35 + rf.pitchInput * 0.28;
+      this.playerRig.rightAileron.rotation.x = -rf.rollInput * 0.35 + rf.pitchInput * 0.28;
+      const abScale = rf.afterburner ? 1.85 + Math.sin(this.simTime * 42) * 0.18 : 0.45 + rf.throttle * 0.65;
+      this.playerRig.afterburners.forEach((f) => {
+        f.scale.set(1, 1, abScale);
+        (f.material as THREE.MeshBasicMaterial).color.setHex(rf.afterburner ? 0xf59e0b : 0x22d3ee);
+      });
+
+      const byId = new Map(rf.enemies.map((e) => [e.id, e]));
+      this.enemyRigs.forEach((rig, id) => {
+        const snap = byId.get(id);
+        if (!snap) {
+          rig.root.visible = false;
+          return;
+        }
+        rig.root.visible = true;
+        rig.root.position.set(snap.pos.x, snap.pos.y, snap.pos.z);
+        rig.root.quaternion.set(snap.quat.x, snap.quat.y, snap.quat.z, snap.quat.w);
+        if (rig.shieldShell) {
+          rig.shieldShell.visible = snap.shieldRatio > 0;
+        }
+      });
+
+      this.updateCamera(dt, alpha);
+      return;
+    }
+
+    // Previous-to-current simulation interpolation for smooth high-Hz rendering
+    const pInterpX = this.aircraft.prevPosition.x + (this.aircraft.position.x - this.aircraft.prevPosition.x) * alpha;
+    const pInterpY = this.aircraft.prevPosition.y + (this.aircraft.position.y - this.aircraft.prevPosition.y) * alpha;
+    const pInterpZ = this.aircraft.prevPosition.z + (this.aircraft.position.z - this.aircraft.prevPosition.z) * alpha;
+    const pInterpQ = quatSlerp(this.aircraft.prevQuaternion, this.aircraft.quaternion, alpha);
+
     // Player jet visual sync
-    this.playerRig.root.position.set(this.aircraft.position.x, this.aircraft.position.y, this.aircraft.position.z);
-    this.playerRig.root.quaternion.set(
-      this.aircraft.quaternion.x,
-      this.aircraft.quaternion.y,
-      this.aircraft.quaternion.z,
-      this.aircraft.quaternion.w
-    );
+    this.playerRig.root.position.set(pInterpX, pInterpY, pInterpZ);
+    this.playerRig.root.quaternion.set(pInterpQ.x, pInterpQ.y, pInterpQ.z, pInterpQ.w);
 
     // Control surfaces & afterburner flames
     this.playerRig.leftAileron.rotation.x = this.aircraft.controlSurfaceRoll * 0.35 + this.aircraft.controlSurfacePitch * 0.28;
@@ -1848,12 +1992,17 @@ export class IonstormEngine {
       (f.material as THREE.MeshBasicMaterial).color.setHex(this.aircraft.afterburner ? 0xf59e0b : 0x22d3ee);
     });
 
-    // Enemies visual sync
+    // Enemies visual sync (with state interpolation)
     for (const e of this.enemies) {
       const rig = this.enemyRigs.get(e.id);
       if (!rig) continue;
-      rig.root.position.set(e.position.x, e.position.y, e.position.z);
-      rig.root.quaternion.set(e.quaternion.x, e.quaternion.y, e.quaternion.z, e.quaternion.w);
+      rig.root.visible = true;
+      const ex = e.prevPosition.x + (e.position.x - e.prevPosition.x) * alpha;
+      const ey = e.prevPosition.y + (e.position.y - e.prevPosition.y) * alpha;
+      const ez = e.prevPosition.z + (e.position.z - e.prevPosition.z) * alpha;
+      const eq = quatSlerp(e.prevQuaternion, e.quaternion, alpha);
+      rig.root.position.set(ex, ey, ez);
+      rig.root.quaternion.set(eq.x, eq.y, eq.z, eq.w);
       if (rig.spinner) rig.spinner.rotation.y += dt * (e.archetype === 'boss_archon' ? 1.1 : 2.2);
       if (rig.shieldShell) {
         rig.shieldShell.visible = e.shield > 0;
@@ -1962,20 +2111,61 @@ export class IonstormEngine {
     }
 
     // Camera choreography
-    this.updateCamera(dt);
+    this.updateCamera(dt, alpha);
+
+    // Live cockpit MFD updates (~7 Hz) when sitting in cockpit
+    if (
+      this.mode === 'playing' &&
+      this.profile.settings.cameraMode === 'cockpit' &&
+      this.simTime - this.lastMfdUpdate >= 0.14
+    ) {
+      this.lastMfdUpdate = this.simTime;
+      updateLiveMfds(this.textures, this.lastHudSnapshot);
+    }
   }
 
-  private updateCamera(dt: number): void {
+  private updateCamera(dt: number, alpha = 1): void {
     this.shakeTrauma = Math.max(0, this.shakeTrauma - dt * 1.45);
     const shakeAmt = this.profile.settings.reducedMotion ? 0 : this.shakeTrauma * this.shakeTrauma;
 
-    const jetPos = this._vec3.set(this.aircraft.position.x, this.aircraft.position.y, this.aircraft.position.z);
-    const jetQuat = this._quat.set(
-      this.aircraft.quaternion.x,
-      this.aircraft.quaternion.y,
-      this.aircraft.quaternion.z,
-      this.aircraft.quaternion.w
+    if (this.mode === 'replay' && this.replayFrameCache) {
+      const rf = this.replayFrameCache;
+      const rPos = this._vec3.set(rf.playerPos.x, rf.playerPos.y, rf.playerPos.z);
+      const rQuat = this._quat.set(rf.playerQuat.x, rf.playerQuat.y, rf.playerQuat.z, rf.playerQuat.w);
+      const fwdR = getAircraftForward(rf.playerQuat);
+      const upR = getAircraftUp(rf.playerQuat);
+      const isCockpitR = this.replay.camera === 'cockpit';
+      this.cockpitRig.root.visible = isCockpitR;
+      this.playerRig.root.visible = !isCockpitR;
+
+      if (isCockpitR) {
+        this.camera.position.set(rPos.x + upR.x * 1.2 + fwdR.x * 1.8, rPos.y + upR.y * 1.2 + fwdR.y * 1.8, rPos.z + upR.z * 1.2 + fwdR.z * 1.8);
+        this.camera.quaternion.copy(rQuat);
+      } else if (this.replay.camera === 'chase') {
+        const target = this._vec3b.set(rPos.x - fwdR.x * 24 + upR.x * 7, rPos.y - fwdR.y * 24 + upR.y * 7, rPos.z - fwdR.z * 24 + upR.z * 7);
+        this.camPosCurrent.lerp(target, 1 - Math.exp(-8 * dt));
+        this.camQuatCurrent.slerp(rQuat, 1 - Math.exp(-8 * dt));
+        this.camera.position.copy(this.camPosCurrent);
+        this.camera.quaternion.copy(this.camQuatCurrent);
+      } else {
+        this.replayAngle += dt * 0.42;
+        const target = this._vec3b.set(rPos.x + Math.sin(this.replayAngle) * 34, rPos.y + 10, rPos.z + Math.cos(this.replayAngle) * 34);
+        this.camPosCurrent.lerp(target, 1 - Math.exp(-6 * dt));
+        this.camera.position.copy(this.camPosCurrent);
+        this.camera.lookAt(rPos);
+      }
+      this.camera.fov = rf.afterburner ? 80 : 66;
+      this.camera.updateProjectionMatrix();
+      return;
+    }
+
+    const interpQ = quatSlerp(this.aircraft.prevQuaternion, this.aircraft.quaternion, alpha);
+    const jetPos = this._vec3.set(
+      this.aircraft.prevPosition.x + (this.aircraft.position.x - this.aircraft.prevPosition.x) * alpha,
+      this.aircraft.prevPosition.y + (this.aircraft.position.y - this.aircraft.prevPosition.y) * alpha,
+      this.aircraft.prevPosition.z + (this.aircraft.position.z - this.aircraft.prevPosition.z) * alpha
     );
+    const jetQuat = this._quat.set(interpQ.x, interpQ.y, interpQ.z, interpQ.w);
 
     if (this.mode === 'title') {
       this.cockpitRig.root.visible = false;
@@ -2009,9 +2199,9 @@ export class IonstormEngine {
     this.cockpitRig.root.visible = isCockpit;
     this.playerRig.root.visible = !isCockpit;
 
-    const fwd = getAircraftForward(this.aircraft.quaternion);
-    const up = getAircraftUp(this.aircraft.quaternion);
-    const right = getAircraftRight(this.aircraft.quaternion);
+    const fwd = getAircraftForward(interpQ);
+    const up = getAircraftUp(interpQ);
+    const right = getAircraftRight(interpQ);
 
     if (isCockpit) {
       this.camera.position.set(
@@ -2052,7 +2242,7 @@ export class IonstormEngine {
       this.camera.position.copy(this.camPosCurrent);
       this.camera.lookAt(jetPos);
     } else {
-      // Replay orbit
+      // Orbit camera (formerly replay camera)
       this.replayAngle += dt * 0.45;
       const targetPos = this._vec3b.set(
         jetPos.x + Math.sin(this.replayAngle) * 32,
@@ -2159,6 +2349,7 @@ export class IonstormEngine {
         friendly: Boolean(e.isFriendly),
         isObjective: Boolean(e.isObjectiveTarget),
         archetype: e.archetype,
+        maneuver: e.maneuver,
       });
     }
 
@@ -2258,6 +2449,10 @@ export class IonstormEngine {
       afterburner: this.aircraft.afterburner,
       gLoad: Number(this.aircraft.gLoad.toFixed(1)),
       aoaDeg: Math.round(this.aircraft.aoaDeg),
+      sideslipDeg: Math.round(this.aircraft.sideslipDeg),
+      verticalSpeedMps: Math.round(this.aircraft.verticalSpeedMps),
+      energyM: Math.round(this.aircraft.energy),
+      dynamicPressureKpa: Number(this.aircraft.dynamicPressureKpa.toFixed(1)),
       stalling: this.aircraft.stalling,
       overspeed: this.aircraft.overspeed,
       fuelPct: Math.round(this.aircraft.fuel),
@@ -2290,6 +2485,8 @@ export class IonstormEngine {
             hpPct: Math.round((selected.hp / Math.max(1, selected.maxHp)) * 100),
             shieldPct: selected.maxShield > 0 ? Math.round((selected.shield / selected.maxShield) * 100) : 0,
             aiState: selected.aiState,
+            maneuver: selected.maneuver,
+            trackQuality: Number(selected.trackQuality.toFixed(2)),
             telegraphing: selected.telegraphActive,
             bossPhase: selected.archetype === 'boss_archon' ? selected.bossPhase : undefined,
             components:
@@ -2299,14 +2496,32 @@ export class IonstormEngine {
                     label: c.label,
                     hpPct: Math.round((c.hp / Math.max(1, c.maxHp)) * 100),
                     destroyed: c.destroyed,
+                    effect: c.effect,
                   }))
                 : undefined,
           }
         : null,
       incomingMissileWarning,
       incomingMissileDistance: Math.round(incomingMissileDistance),
+      rwrThreats: buildRwrThreats(
+        this.aircraft.position,
+        this.aircraft.quaternion,
+        this.missiles,
+        this.enemies
+          .filter((e) => !e.isFriendly && e.koTimer <= 0 && e.telegraphActive)
+          .map((e) => ({
+            id: e.id,
+            position: e.position,
+            kind: e.archetype === 'lance' ? 'lance' : 'lock',
+            severity: e.archetype === 'boss_archon' ? 0.95 : 0.72,
+          }))
+      ),
       threatTelegraph: this.enemies.some((e) => !e.isFriendly && e.telegraphActive),
       inStormHazard: this.inStormHazard,
+      ionInterference: Number(this.weather.ionInterference.toFixed(2)),
+      turbulenceIntensity: Number(this.weather.turbulenceIntensity.toFixed(2)),
+      inCloud: this.weather.inCloud,
+      lightningWarning: this.weather.lightningWarning,
       hitMarkerTimer: this.hitMarkerTimer,
       killBanner: this.killBanner,
       radioMessage: this.radioMessage,
@@ -2314,7 +2529,7 @@ export class IonstormEngine {
       score: Math.round(this.score),
       kills: this.kills,
       elapsedSec: Math.round(this.elapsedMissionSec),
-      waveIndex: this.firedWaves.size,
+      waveIndex: this.director.firedWaves.size,
       totalWaves: this.activeMission.waves.length,
       objectives: this.objectives.map((o) => ({ ...o })),
       missionId: this.activeMission.id,
@@ -2326,9 +2541,69 @@ export class IonstormEngine {
         ? { name: defended.name, hpPct: Math.round((defended.hp / Math.max(1, defended.maxHp)) * 100) }
         : null,
       tutorialHint,
+      hasWingman: this.enemies.some((e) => e.isFriendly && e.hp > 0 && e.koTimer <= 0),
+      wingmanCommand: this.wingmanCommand,
+      replayAvailable: this.replay.hasData(),
     };
 
+    this.lastHudSnapshot = snapshot;
     this.callbacks.onHudUpdate(snapshot);
+  }
+
+  public setWingmanCommand(cmd: WingmanCommand): void {
+    this.wingmanCommand = cmd;
+    const labelMap: Record<WingmanCommand, string> = {
+      attack_target: 'Wingman: Engaging your target.',
+      cover_me: 'Wingman: Covering your six.',
+      engage_nearest: 'Wingman: Weapons free.',
+      regroup: 'Wingman: Rejoining formation.',
+      defend_objective: 'Wingman: Defending objective.',
+    };
+    this.radioMessage = labelMap[cmd];
+    this.radioTimer = 2.6;
+  }
+
+  public startReplay(): boolean {
+    if (!this.replay.startPlayback()) return false;
+    this.mode = 'replay';
+    this.replayFrameCache = this.replay.stepPlayback(0);
+    this.replayUiTimer = 0;
+    this.callbacks.onReplayState?.(this.replay.getUiState());
+    return true;
+  }
+
+  public stopReplay(returnTo: GameModeState = 'gameover'): void {
+    this.replay.stopPlayback();
+    this.replayFrameCache = null;
+    this.mode = returnTo;
+    this.callbacks.onReplayState?.(this.replay.getUiState());
+  }
+
+  public toggleReplayPlay(): void {
+    this.replay.playing = !this.replay.playing;
+    this.callbacks.onReplayState?.(this.replay.getUiState());
+  }
+
+  public scrubReplay(ratio: number): void {
+    this.replay.setScrubNormalized(ratio);
+    this.replayFrameCache = this.replay.sampleInterpolated(this.replay.playheadSec);
+    this.callbacks.onReplayState?.(this.replay.getUiState());
+  }
+
+  public jumpReplayTime(timeSec: number): void {
+    this.replay.jumpToTime(this.replay.getStartTime() + timeSec);
+    this.replayFrameCache = this.replay.sampleInterpolated(this.replay.playheadSec);
+    this.callbacks.onReplayState?.(this.replay.getUiState());
+  }
+
+  public setReplaySpeed(speed: number): void {
+    this.replay.speed = clamp(speed, 0.25, 2.0);
+    this.callbacks.onReplayState?.(this.replay.getUiState());
+  }
+
+  public setReplayCamera(cam: ReplayCameraMode): void {
+    this.replay.camera = cam;
+    this.callbacks.onReplayState?.(this.replay.getUiState());
   }
 
   private handleResize(): void {
@@ -2377,7 +2652,14 @@ export class IonstormEngine {
       const rawDt = clamp((now - this.lastTimeMs) / 1000, 0.001, 0.05);
       this.lastTimeMs = now;
 
-      if (this.hitstopTimer > 0) {
+      if (this.mode === 'replay') {
+        this.replayFrameCache = this.replay.stepPlayback(rawDt);
+        this.replayUiTimer += rawDt;
+        if (this.replayUiTimer >= 0.1) {
+          this.replayUiTimer = 0;
+          this.callbacks.onReplayState?.(this.replay.getUiState());
+        }
+      } else if (this.hitstopTimer > 0) {
         this.hitstopTimer = Math.max(0, this.hitstopTimer - rawDt);
       } else {
         this.accumulator += rawDt;
@@ -2389,7 +2671,8 @@ export class IonstormEngine {
         }
       }
 
-      this.updateVisuals(rawDt);
+      const interpAlpha = this.mode === 'playing' ? clamp(this.accumulator / FIXED_DT, 0, 1) : 1;
+      this.updateVisuals(rawDt, interpAlpha);
       this.renderer.render(this.scene, this.camera);
 
       this.hudEmitTimer += rawDt;
@@ -2412,6 +2695,7 @@ export class IonstormEngine {
     cancelAnimationFrame(this.frameId);
     clearTimeout(this.frameId);
     this.resizeObserver?.disconnect();
+    this.envBuilt?.dispose();
     this.input.detach();
     this.audio.dispose();
     this.textures?.dispose();

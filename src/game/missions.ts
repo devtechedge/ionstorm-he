@@ -1,12 +1,7 @@
+import { createSeededRng } from './rng';
 import type { MissionDef, MissionId } from './types';
 
-export function createSeededRng(seed: number): () => number {
-  let s = seed >>> 0;
-  return () => {
-    s = (s * 1664525 + 1013904223) >>> 0;
-    return s / 4294967296;
-  };
-}
+export { createSeededRng };
 
 export const MISSIONS: MissionDef[] = [
   {
@@ -16,17 +11,17 @@ export const MISSIONS: MissionDef[] = [
     sector: 'Veyra Approach Corridor',
     durationLabel: '8–12 min',
     briefing:
-      'Run a high-altitude sortie above the amber cloud deck. Pass the calibration rings, intercept hostile recon drones with cannon and locked missiles, and clear the extraction gate.',
+      'Run a high-altitude sortie above the amber cloud corridor. Thread three oriented relay gates from the approach side, intercept hostile recon flights using lead cannon and Pro-Nav missiles, and extract north.',
     threatLevel: 'Low',
     environmentMood: 'amber_dawn',
     seed: 104729,
     startingAltitude: 580,
-    startingSpeed: 138,
+    startingSpeed: 142,
     objectives: [
       {
         id: 'gates',
         title: 'Fly Calibration Rings',
-        description: 'Thread 3 skyway relay rings ahead on vector.',
+        description: 'Thread 3 skyway relay gates in the valid northbound direction.',
         kind: 'pass_gates',
         targetValue: 3,
       },
@@ -40,9 +35,10 @@ export const MISSIONS: MissionDef[] = [
       {
         id: 'extract',
         title: 'Reach Extraction Gate',
-        description: 'Fly through the north extraction gate once air is clear.',
+        description: 'Pass through the north extraction gate once primary objectives clear.',
         kind: 'extract',
         targetValue: 1,
+        dependsOn: ['gates', 'drones'],
       },
       {
         id: 'bonus_aces',
@@ -54,10 +50,10 @@ export const MISSIONS: MissionDef[] = [
       },
     ],
     structures: [
-      { id: 'ring_1', name: 'Relay Ring Alpha', kind: 'relay_ring', position: { x: 0, y: 580, z: -120 }, radius: 52, hp: 9999, maxHp: 9999, friendly: true },
-      { id: 'ring_2', name: 'Relay Ring Bravo', kind: 'relay_ring', position: { x: 180, y: 630, z: -640 }, radius: 52, hp: 9999, maxHp: 9999, friendly: true },
-      { id: 'ring_3', name: 'Relay Ring Charlie', kind: 'relay_ring', position: { x: -120, y: 560, z: -1160 }, radius: 52, hp: 9999, maxHp: 9999, friendly: true },
-      { id: 'extract_01', name: 'Extraction Gate North', kind: 'extraction_gate', position: { x: 0, y: 620, z: -1750 }, radius: 68, hp: 9999, maxHp: 9999, friendly: true },
+      { id: 'ring_1', name: 'Relay Ring Alpha', kind: 'relay_ring', position: { x: 0, y: 580, z: -120 }, normal: { x: 0, y: 0, z: 1 }, radius: 56, hp: 9999, maxHp: 9999, friendly: true },
+      { id: 'ring_2', name: 'Relay Ring Bravo', kind: 'relay_ring', position: { x: 165, y: 625, z: -640 }, normal: { x: 0, y: 0, z: 1 }, radius: 56, hp: 9999, maxHp: 9999, friendly: true },
+      { id: 'ring_3', name: 'Relay Ring Charlie', kind: 'relay_ring', position: { x: -110, y: 565, z: -1160 }, normal: { x: 0, y: 0, z: 1 }, radius: 56, hp: 9999, maxHp: 9999, friendly: true },
+      { id: 'extract_01', name: 'Extraction Gate North', kind: 'extraction_gate', position: { x: 0, y: 620, z: -1750 }, normal: { x: 0, y: 0, z: 1 }, radius: 74, hp: 9999, maxHp: 9999, friendly: true },
     ],
     hazards: [
       { id: 'hz_ion_1', kind: 'ion_cloud', position: { x: 520, y: 520, z: -720 }, radius: 190, height: 220, damagePerSec: 4 },
@@ -67,7 +63,7 @@ export const MISSIONS: MissionDef[] = [
         id: 'rl_w1',
         trigger: 'start',
         triggerValue: 0,
-        announcement: 'Veyra Control: Relay rings are live on HUD. Two scout drones detected downrange.',
+        announcement: 'Veyra Control: Approach relay gates northbound. Two scout drones detected downrange.',
         enemies: [
           { archetype: 'scout', count: 2, spreadRadius: 210, altitudeOffset: 25, distanceAhead: 680, callsignPrefix: 'VSP' },
         ],
@@ -76,6 +72,7 @@ export const MISSIONS: MissionDef[] = [
         id: 'rl_w2',
         trigger: 'kills',
         triggerValue: 1,
+        delaySec: 1.5,
         announcement: 'Hostile interceptor pair inbound from the east cloud shelf. Acquire lock.',
         enemies: [
           { archetype: 'scout', count: 1, spreadRadius: 180, altitudeOffset: 40, distanceAhead: 740, callsignPrefix: 'VSP' },
@@ -84,9 +81,11 @@ export const MISSIONS: MissionDef[] = [
       },
       {
         id: 'rl_w3',
-        trigger: 'kills',
-        triggerValue: 4,
-        announcement: 'Final recon element entering corridor. Neutralize and hit the extraction gate.',
+        trigger: 'objective',
+        triggerValue: 1,
+        triggerObjectiveId: 'gates',
+        delaySec: 2.0,
+        announcement: 'Calibration complete! Pursuit element entering corridor — watch the Lance flanker.',
         enemies: [
           { archetype: 'interceptor', count: 2, spreadRadius: 320, altitudeOffset: 60, distanceAhead: 860, callsignPrefix: 'KST' },
           { archetype: 'lance', count: 1, spreadRadius: 120, altitudeOffset: 110, distanceAhead: 980, callsignPrefix: 'HLB' },
@@ -94,8 +93,8 @@ export const MISSIONS: MissionDef[] = [
       },
     ],
     medalThresholds: {
-      silverScore: 1400,
-      goldScore: 2200,
+      silverScore: 1600,
+      goldScore: 2600,
       parTimeSec: 210,
     },
     unlockReward: 'vector_nozzles',
@@ -107,12 +106,12 @@ export const MISSIONS: MissionDef[] = [
     sector: 'Solis Transit Platform',
     durationLabel: '10–14 min',
     briefing:
-      'A heavy lightning squall has exposed the Solis suspended platform. Break three coordinated drone waves while keeping the platform integrity above zero. Watch for storm lightning cells.',
+      'A violent lightning squall surrounds the Solis transit platform. Expect wind shear, reduced cloud visibility, and telegraphed lightning discharges while defending the deck from three coordinated waves.',
     threatLevel: 'Moderate',
     environmentMood: 'cobalt_squall',
     seed: 229943,
     startingAltitude: 640,
-    startingSpeed: 145,
+    startingSpeed: 148,
     objectives: [
       {
         id: 'defend_plat',
@@ -159,7 +158,8 @@ export const MISSIONS: MissionDef[] = [
         id: 'cb_w2',
         trigger: 'kills',
         triggerValue: 3,
-        announcement: 'Warning: Lance drones establishing sniper arcs around the storm cells.',
+        delaySec: 2.0,
+        announcement: 'Warning: Lance drones establishing sniper arcs around the lightning cells.',
         enemies: [
           { archetype: 'lance', count: 2, spreadRadius: 420, altitudeOffset: 120, distanceAhead: 950, callsignPrefix: 'HLB' },
           { archetype: 'shielded', count: 1, spreadRadius: 150, altitudeOffset: 60, distanceAhead: 900, callsignPrefix: 'AEG' },
@@ -169,6 +169,7 @@ export const MISSIONS: MissionDef[] = [
         id: 'cb_w3',
         trigger: 'kills',
         triggerValue: 6,
+        delaySec: 2.5,
         announcement: 'Final surge inbound with a Bastion Guardian leading the formation.',
         enemies: [
           { archetype: 'interceptor', count: 2, spreadRadius: 350, altitudeOffset: 40, distanceAhead: 880, callsignPrefix: 'KST' },
@@ -178,8 +179,8 @@ export const MISSIONS: MissionDef[] = [
       },
     ],
     medalThresholds: {
-      silverScore: 2600,
-      goldScore: 3900,
+      silverScore: 2800,
+      goldScore: 4200,
       parTimeSec: 260,
     },
     unlockReward: 'ion_overclock',
@@ -191,12 +192,12 @@ export const MISSIONS: MissionDef[] = [
     sector: 'Storm Harvester Spires',
     durationLabel: '11–15 min',
     briefing:
-      'Hostile energy fighters are siphoning upper-atmosphere charge through an illegal storm-harvester spire. Fly alongside allied wingman Viper-2, neutralize Phantom flankers, and shatter the harvester core.',
+      'Command wingman Viper-2 inside a charged capacitor basin where ion storms degrade radar lock and ion charge speed. Neutralize Phantom flankers and shatter the Storm Harvester Spire.',
     threatLevel: 'High',
     environmentMood: 'ion_dusk',
     seed: 512039,
     startingAltitude: 710,
-    startingSpeed: 152,
+    startingSpeed: 154,
     objectives: [
       {
         id: 'destroy_harvester',
@@ -233,7 +234,7 @@ export const MISSIONS: MissionDef[] = [
         id: 'id_w1',
         trigger: 'start',
         triggerValue: 0,
-        announcement: 'Viper-2 on your wing. Phantom contacts cloaking near the harvester spire.',
+        announcement: 'Viper-2 on your wing — issue tactical orders anytime. Phantom contacts ahead.',
         enemies: [
           { archetype: 'interceptor', count: 1, spreadRadius: 160, altitudeOffset: 20, distanceAhead: -120, callsignPrefix: 'VPR', isFriendly: true },
           { archetype: 'shielded', count: 2, spreadRadius: 340, altitudeOffset: 60, distanceAhead: 840, callsignPrefix: 'AEG' },
@@ -244,6 +245,7 @@ export const MISSIONS: MissionDef[] = [
         id: 'id_w2',
         trigger: 'kills',
         triggerValue: 3,
+        delaySec: 1.8,
         announcement: 'Harvester venting overload! Lance and Phantom reinforcements entering sector.',
         enemies: [
           { archetype: 'lance', count: 2, spreadRadius: 460, altitudeOffset: 130, distanceAhead: 940, callsignPrefix: 'HLB' },
@@ -253,9 +255,11 @@ export const MISSIONS: MissionDef[] = [
       },
       {
         id: 'id_w3',
-        trigger: 'kills',
-        triggerValue: 6,
-        announcement: 'Spire integrity failing! Heavy guardian arriving to shield the core.',
+        trigger: 'objective',
+        triggerValue: 1,
+        triggerObjectiveId: 'destroy_harvester',
+        delaySec: 1.5,
+        announcement: 'Spire collapsed! Bastion Guardian counter-attacking — finish the escorts.',
         enemies: [
           { archetype: 'guardian', count: 1, spreadRadius: 60, altitudeOffset: 120, distanceAhead: 1020, callsignPrefix: 'BST', isObjectiveTarget: true },
           { archetype: 'interceptor', count: 2, spreadRadius: 360, altitudeOffset: 40, distanceAhead: 880, callsignPrefix: 'KST' },
@@ -263,8 +267,8 @@ export const MISSIONS: MissionDef[] = [
       },
     ],
     medalThresholds: {
-      silverScore: 3100,
-      goldScore: 4600,
+      silverScore: 3400,
+      goldScore: 4900,
       parTimeSec: 290,
     },
     unlockReward: 'dual_seeker',
@@ -276,17 +280,17 @@ export const MISSIONS: MissionDef[] = [
     sector: 'Orbital Lift Defense Zone',
     durationLabel: '12–16 min',
     briefing:
-      'Ascend to the base of the Veyra orbital lift where the hostile command ship Archon-IX anchors the blockade. Strip its port and starboard ion generators, survive three storm phases, and break the formation.',
+      'High-altitude assault in thin air around the Veyra orbital lift tether. Strip Archon-IX’s port and starboard ion generators to cripple its shield regeneration and cannon cadence, then break its formation.',
     threatLevel: 'Severe',
     environmentMood: 'black_zenith',
     seed: 993173,
     startingAltitude: 780,
-    startingSpeed: 158,
+    startingSpeed: 160,
     objectives: [
       {
         id: 'archon_boss',
         title: 'Defeat Archon-IX Dreadwing',
-        description: 'Break the boss shields, target its ion generators, and destroy the hull.',
+        description: 'Break its ion generators & dorsal relay, then finish the core hull.',
         kind: 'defeat_boss',
         targetValue: 1,
       },
@@ -310,7 +314,7 @@ export const MISSIONS: MissionDef[] = [
         id: 'bz_w1',
         trigger: 'start',
         triggerValue: 0,
-        announcement: 'All hands: Archon-IX on scope at the lift base! Target its wing ion generators first.',
+        announcement: 'All hands: Archon-IX anchored at the lift! Target its wing ion generators first.',
         enemies: [
           { archetype: 'boss_archon', count: 1, spreadRadius: 40, altitudeOffset: 80, distanceAhead: 980, callsignPrefix: 'ARCHON', isObjectiveTarget: true },
           { archetype: 'shielded', count: 2, spreadRadius: 420, altitudeOffset: 40, distanceAhead: 820, callsignPrefix: 'AEG' },
@@ -329,6 +333,7 @@ export const MISSIONS: MissionDef[] = [
         id: 'bz_w3',
         trigger: 'kills',
         triggerValue: 3,
+        delaySec: 2.0,
         announcement: 'Orbital lift capacitors surging! Lance drones entering the perimeter.',
         enemies: [
           { archetype: 'lance', count: 2, spreadRadius: 520, altitudeOffset: 130, distanceAhead: 980, callsignPrefix: 'HLB' },
@@ -336,8 +341,8 @@ export const MISSIONS: MissionDef[] = [
       },
     ],
     medalThresholds: {
-      silverScore: 4200,
-      goldScore: 6200,
+      silverScore: 4600,
+      goldScore: 6800,
       parTimeSec: 320,
     },
     unlockReward: 'vx9_apex_livery',

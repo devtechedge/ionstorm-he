@@ -1,22 +1,22 @@
-# IONSTORM: SKYFRONT
+# IONSTORM: SKYFRONT — OVERDRIVE II
 
 > **Own the storm. Break the formation.**
 
-A mobile-first, first-person 3D fighter jet combat game and installable PWA built with Next.js 15, React 19, TypeScript, Three.js, Zustand, and procedural Web Audio.
+A mobile-first, first-person 3D fighter-jet combat game and installable PWA built with Next.js 15, React 19, TypeScript, Three.js, Zustand, and procedural Web Audio.
 
 ## Features
 
-- **VX-9 Wraith Interceptor & Cockpit:** Detailed composite procedural airframe and first-person cockpit with angled canopy frame, nose cone, HUD combiner glass, animated control stick, throttle lever, master caution bar, and glowing MFD displays.
-- **Arcade-Simulation Flight Model:** Deterministic fixed-timestep (`1/60s`) physics featuring quaternion orientation, thrust, afterburner reserve, drag, lift, Angle of Attack, G-load, energy retention, stall/overspeed envelope, coordinated turns, and auto-level assists.
-- **Tactile Combat Loop:** Swept-segment nose cannon with heat management, predictive lead-intercept indicator, lock-on guided missiles with turn-rate limits and seeker FOV loss, charged Ion Pulse for breaking shields, decoy flares that spoof incoming enemy missiles, and Shield Burst.
-- **Six Enemy Archetypes & Multi-Phase Boss:** Vesper Scout, Kestrel Interceptor, Halberd Lance, Aegis Shielded Fighter (directional frontal shield arc), Mirage Phantom (active camouflage bursts), Bastion Guardian (destructible defense pods), and **Archon-IX Dreadwing** (3 phases + 3 targetable ion generators/relay).
-- **Four Complete Campaign Operations:**
-  1. **OP-01 Redline** — Training sortie, calibration rings, first drone dogfight, and extraction gate.
-  2. **OP-02 Cloudbreak** — Defend the Solis Transit Platform amid lightning squalls and coordinated drone waves.
-  3. **OP-03 Ion Divide** — Fly with wingman Viper-2, neutralize Phantom flankers, and destroy the Storm Harvester Spire.
-  4. **OP-04 Black Zenith** — Battle Archon-IX Dreadwing at the base of the Veyra orbital lift.
-- **Mobile-Native Multi-Touch & Desktop Controls:** Independent pointer IDs for simultaneous steering, throttle with afterburner detent, cannon, missile, ion, flares, shield burst, and target cycle. Supports keyboard/mouse, Gamepad API, optional calibrated gyroscope, handedness toggle, sensitivity/dead-zone sliders, and Haptics.
-- **Versioned Local Progression:** Offline-capable `localStorage` pilot profile (`schemaVersion: 2`) with safe migration, campaign medals, credits, records, and hangar upgrades with explicit trade-offs.
+- **VX-9 Wraith Interceptor & Live Cockpit MFDs:** Sculpted procedural airframe (chines, pitot nose, dorsal blade, canopy bow arch, pylons, nav strobes, exhaust rings) with first-person cockpit instrumentation and live-updating canvas MFDs (radar + RWR arcs, artificial horizon with G/AoA/Mach, and system gauges).
+- **Simplified Aerodynamic Force Model:** Deterministic fixed-timestep (`1/60s`) physics with altitude-varying air density, dynamic pressure, angle of attack, lift curve with stall separation, parasite/induced/airbrake/wave drag, gravity, per-axis rotational inertia & damping, wind/turbulence, energy retention, overspeed envelope, and interpolated rendering between simulation steps. *(Note: this is an accessible simplified aerodynamic model tuned for high-speed mobile dogfighting, not full 6-DOF CFD.)*
+- **True Pro-Nav Missiles, RWR & Swept Collisions:** Proportional Navigation guidance with boost/sustain/coast phases, seeker gimbal/range loss, seeded-RNG flare decoy spoof probability, directional RWR threat arcs, swept rotated-component hitboxes for boss sub-systems, and oriented plane-crossing checks for relay rings and extraction gates.
+- **Tactical BFM AI & Five Wingman Commands:** Six enemy archetypes plus **Archon-IX Dreadwing** (3 phases with destructible shield generators and power relay that measurably affect shield regen and fire cadence). AI uses BFM maneuvers (`pure_pursuit`, `lead_pursuit`, `lag_pursuit`, `high_yo_yo`, `low_yo_yo`, `break_turn`, `scissors`, `bracket`, `missile_evade`), sensor memory (`trackQuality`), and countermeasures. Wingman **Viper-2** responds to `ATK`, `CVR`, `FREE`, `FORM`, and `DEF` commands (`1`–`5` or HUD bar).
+- **Four Distinct Campaign Operations & Mission Director:**
+  1. **OP-01 Redline** — Training sortie with calibration rings, first dogfight, and extraction gate.
+  2. **OP-02 Cloudbreak** — Defend the Solis Transit Platform amid active cobalt storm squalls and lightning telegraphs.
+  3. **OP-03 Ion Divide** — Fly with wingman Viper-2 through charged ion interference to destroy the Storm Harvester Spire.
+  4. **OP-04 Black Zenith** — High-altitude thinner-air engagement against Archon-IX Dreadwing beside the Veyra orbital lift.
+- **Bounded Combat Replay System:** Memory-bounded 30-second (`450`-frame @ 15 Hz) ring buffer with play/pause, timeline scrubber, clickable combat event markers, variable playback speed (`0.25x`–`2x`), and `chase` / `cockpit` / `orbit` replay cameras.
+- **Mobile-Native Touch & Desktop Controls:** Independent multi-touch pointers, adjustable control opacity, airbrake hold (`BRK`), portrait rotate-to-landscape guard during active combat, iOS gyroscope permission handling, Gamepad API, keyboard/mouse, and offline-capable versioned `localStorage` pilot progression (`schemaVersion: 2`).
 
 ## Controls
 
@@ -25,48 +25,55 @@ A mobile-first, first-person 3D fighter jet combat game and installable PWA buil
 | Pitch / Bank Roll | Left virtual stick | `W/A/S/D` or Arrow keys |
 | Rudder Yaw | Coordinated turn assist | `Z` / `X` |
 | Throttle / Afterburner | Left vertical rail (`AB` detent) | `+`/`-` or `Shift` (Afterburner) |
-| Airbrake | — | `Ctrl` or `B` |
+| Airbrake | `BRK` button | `Ctrl` or `B` |
 | Nose Cannon | `FIRE` button | `Space` or Left Click |
 | Guided Missile | `MSL` button | `E` or Right Click |
 | Charged Ion Pulse | `ION` button | `Q` |
 | Decoy Flares | `FLR` button | `F` |
 | Shield Burst | `SHD` button | `C` |
+| Wingman Command | `ATK`/`CVR`/`FREE`/`FORM`/`DEF` bar | `1`–`5` |
 | Cycle Target | `TGT` button or tap radar | `T` or `Tab` |
-| Camera Mode | Top-right camera button | `V` |
+| Camera Mode | Top-right camera button (`cockpit`/`chase`/`wing`/`orbit`) | `V` |
 | Mute / Pause | Top-right utility icons | `M` / `Esc` or `P` |
 
 ## Architecture
 
 ```
 src/game/
-  types.ts        Core entity, flight, weapon, AI, mission, HUD, and save types
-  flight.ts       Deterministic fixed-step quaternion flight dynamics
-  weapons.ts      Lead solver, lock-on, missile guidance, flares, shields
-  ai.ts           6 enemy archetypes, Archon-IX boss, state machine & token pool
-  missions.ts     All 4 seeded campaign operations & wave definitions
-  profile.ts      Versioned localStorage save migration & trade-off upgrades
-  audio.ts        100% procedural Web Audio API synthesizer
-  input.ts        Unified multi-touch, keyboard, mouse, gamepad & gyro hub
-  textures.ts     Procedural CanvasTexture PBR & MFD display generator
-  models.ts       Composite Three.js aircraft, cockpit, boss & structure builders
-  engine.ts       Three.js renderer, pools, cameras, hazards & software-GL pacing
-  store.ts        Zustand UI state & throttled HUD snapshot bridge
+  types.ts            Core entity, flight, weapon, AI, mission, replay & HUD types
+  rng.ts              Deterministic Mulberry32 PRNG utilities
+  flight.ts           Simplified aerodynamic force model & quaternion helpers
+  collision.ts        Swept segments, rotated component hitboxes & oriented gate planes
+  weapons.ts          Lead solver, RWR bearings, Pro-Nav missiles & flare probability
+  ai.ts               6 enemy archetypes, Archon-IX boss, BFM maneuvers & wingman AI
+  missionDirector.ts  Wave triggers, objective dependency graph, bonuses & weather
+  missions.ts         All 4 seeded campaign operations
+  environment.ts      Distinct per-mission procedural atmospheres & landmarks
+  replay.ts           Bounded ring-buffer flight & combat recorder
+  profile.ts          Versioned localStorage save migration & trade-off upgrades
+  audio.ts            Procedural Web Audio API synthesizer
+  input.ts            Unified multi-touch, keyboard, mouse, gamepad & iOS gyro hub
+  textures.ts         Procedural CanvasTexture PBR & live cockpit MFD updates
+  models.ts           Composite Three.js VX-9 Wraith, cockpit, boss & structures
+  engine.ts           Three.js renderer, pools, weather/fog, VFX & replay playback
+  store.ts            Zustand UI state & throttled HUD/replay bridge
 ```
 
-## Development & Tests
+## Verification
 
 ```bash
-npm install
-npm run dev
-npx --yes tsx --test src/game/simulation.test.ts
+npm ci
+npm run typecheck
 npm run lint
+npm run test
 npm run build
 ```
 
-## Deployment Notes
+Run all checks together with `npm run verify`. GitHub Actions CI runs the same pipeline on pushes and pull requests to `main` (`.github/workflows/ci.yml`). Smoke test scenarios for Playwright are defined in `tests/e2e/smoke.spec.ts`.
 
-This repository builds cleanly with zero required environment variables (`npm run build`). To publish on GitHub & Vercel under `devtechedge/ionstorm-air-combat`:
+## Repository & Deployment Notes
 
-1. Create public repository `devtechedge/ionstorm-air-combat` with default branch `main`.
-2. Push this codebase to `origin main`.
-3. Import the repository into the **Devtechedge** Vercel team as `ionstorm-air-combat` to enable automatic production deployments from `main`.
+- **Repository:** `https://github.com/devtechedge/ionstorm-he` (`main`)
+- **Existing Vercel project:** `ionstorm-air-combat` (team: `Devtechedge`)
+- Zero required runtime environment variables; builds cleanly with `npm run build`.
+- To publish updates from your local machine, push this branch to `origin main` on `devtechedge/ionstorm-he` so the existing Vercel connection deploys automatically.

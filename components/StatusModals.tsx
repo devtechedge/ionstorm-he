@@ -1,6 +1,6 @@
 'use client';
 
-import { Award, ChevronRight, Home, Play, RotateCcw, Sliders } from 'lucide-react';
+import { Award, ChevronRight, Film, Home, Play, RotateCcw, Sliders } from 'lucide-react';
 import { MISSIONS } from '@/src/game/missions';
 import type { DebriefSummary, MissionId } from '@/src/game/types';
 
@@ -67,6 +67,7 @@ interface DebriefModalProps {
   debrief: DebriefSummary;
   onRetry: () => void;
   onNextMission: (id: MissionId) => void;
+  onWatchReplay?: () => void;
   onReturnTitle: () => void;
 }
 
@@ -74,6 +75,7 @@ export function DebriefModal({
   debrief,
   onRetry,
   onNextMission,
+  onWatchReplay,
   onReturnTitle,
 }: DebriefModalProps) {
   const curIdx = MISSIONS.findIndex((m) => m.id === debrief.missionId);
@@ -120,7 +122,7 @@ export function DebriefModal({
 
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-300">
           <span>
-            Objectives {debrief.objectivesCompleted}/{debrief.objectivesTotal}
+            Objectives {debrief.objectivesCompleted}/{debrief.objectivesTotal} · MSL KO {debrief.missileKills} · Evasion +{debrief.evasionScore}
           </span>
           {debrief.medal !== 'none' && (
             <span className="inline-flex items-center gap-1 font-semibold capitalize text-amber-300">
@@ -154,6 +156,16 @@ export function DebriefModal({
             <RotateCcw className="h-4 w-4" />
             {debrief.victory ? 'Replay' : 'Retry Sortie'}
           </button>
+          {debrief.replayReady && onWatchReplay && (
+            <button
+              type="button"
+              onClick={onWatchReplay}
+              className="inline-flex min-h-[46px] items-center justify-center gap-2 rounded border border-fuchsia-400/60 bg-fuchsia-500/15 px-4 text-sm font-semibold text-fuchsia-100 hover:bg-fuchsia-500/25"
+            >
+              <Film className="h-4 w-4" />
+              Watch Replay
+            </button>
+          )}
           <button
             type="button"
             onClick={onReturnTitle}

@@ -1,5 +1,5 @@
 import { applyDeadZone, clamp } from './flight';
-import type { ControlSettings, InputFrame } from './types';
+import type { ControlSettings, InputFrame, WingmanCommand } from './types';
 
 export interface TouchInputOverrides {
   stickX: number; // -1..1
@@ -29,6 +29,7 @@ export class FlightInputHub {
   private pendingShield = false;
   private pendingIon = false;
   private pendingMissile = false;
+  private pendingWingmanCommand: WingmanCommand | null = null;
   private gyroBeta = 0;
   private gyroGamma = 0;
   private gyroBaseBeta = 0;
@@ -76,6 +77,11 @@ export class FlightInputHub {
         if (e.code === 'KeyC') this.pendingShield = true;
         if (e.code === 'KeyQ') this.pendingIon = true;
         if (e.code === 'KeyE') this.pendingMissile = true;
+        if (e.code === 'Digit1') this.pendingWingmanCommand = 'attack_target';
+        if (e.code === 'Digit2') this.pendingWingmanCommand = 'cover_me';
+        if (e.code === 'Digit3') this.pendingWingmanCommand = 'engage_nearest';
+        if (e.code === 'Digit4') this.pendingWingmanCommand = 'regroup';
+        if (e.code === 'Digit5') this.pendingWingmanCommand = 'defend_objective';
       }
       this.keys.add(e.code);
     };
@@ -124,6 +130,32 @@ export class FlightInputHub {
     if (action === 'cycle') this.pendingCycleTarget = true;
   }
 
+  public triggerWingmanCommand(cmd: WingmanCommand): void {
+    this.pendingWingmanCommand = cmd;
+  }
+
+  public setBrake(active: boolean): void {
+    this.touch.brake = active;
+  }
+
+  public async requestGyroPermission(): Promise<boolean> {
+    if (typeof window === 'undefined' || typeof DeviceOrientationEvent === 'undefined') {
+      return false;
+    }
+    const doe = DeviceOrientationEvent as unknown as {
+      requestPermission?: () => Promise<'granted' | 'denied'>;
+    };
+    if (typeof doe.requestPermission === 'function') {
+      try {
+        const res = await doe.requestPermission();
+        return res === 'granted';
+      } catch {
+        return false;
+      }
+    }
+    return true;
+  }
+
   public setGyroActive(enabled: boolean): void {
     if (enabled && !this.gyroListening) {
       window.addEventListener('deviceorientation', this.onGyroBound);
@@ -148,6 +180,7 @@ export class FlightInputHub {
     this.pendingShield = false;
     this.pendingIon = false;
     this.pendingMissile = false;
+    this.pendingWingmanCommand = null;
     this.touch.stickX = 0;
     this.touch.stickY = 0;
     this.touch.fireCannon = false;
@@ -242,6 +275,7 @@ export class FlightInputHub {
       shieldBurst: this.pendingShield || this.touch.shieldBurst,
       cycleTarget: this.pendingCycleTarget || this.touch.cycleTarget,
       brake: this.keys.has('ControlLeft') || this.keys.has('KeyB') || this.touch.brake,
+      wingmanCommand: this.pendingWingmanCommand,
     };
 
     // Consume single-frame edge actions
@@ -250,6 +284,7 @@ export class FlightInputHub {
     this.pendingShield = false;
     this.pendingIon = false;
     this.pendingMissile = false;
+    this.pendingWingmanCommand = null;
     this.touch.cycleTarget = false;
     this.touch.deployFlare = false;
     this.touch.shieldBurst = false;

@@ -9,6 +9,7 @@ interface TouchControlsProps {
   hud: HudSnapshot | null;
   onStickChange: (x: number, y: number) => void;
   onThrottleChange: (val: number, afterburner: boolean) => void;
+  onBrakeChange: (active: boolean) => void;
   onCannonChange: (firing: boolean) => void;
   onAction: (action: 'missile' | 'ion' | 'flare' | 'shield' | 'cycle') => void;
 }
@@ -18,6 +19,7 @@ export function TouchControls({
   hud,
   onStickChange,
   onThrottleChange,
+  onBrakeChange,
   onCannonChange,
   onAction,
 }: TouchControlsProps) {
@@ -56,6 +58,7 @@ export function TouchControls({
 
   const isLeftHanded = settings.handedness === 'left';
   const scale = settings.buttonScale;
+  const controlOpacity = settings.controlOpacity ?? 0.9;
   const primarySize = Math.round(64 * scale);
   const subSize = Math.round(50 * scale);
 
@@ -129,7 +132,10 @@ export function TouchControls({
         onPointerCancel={() => {
           throttlePointerId.current = null;
         }}
-        className="relative flex h-36 w-12 flex-col justify-end overflow-hidden rounded border border-cyan-300/35 bg-[#081221]/70 touch-none"
+        onLostPointerCapture={() => {
+          throttlePointerId.current = null;
+        }}
+        className="relative flex h-36 w-12 flex-col justify-end overflow-hidden rounded border border-cyan-300/35 bg-[#081221]/70 touch-game"
       >
         <div
           className="absolute inset-x-0 top-[18%] h-[2px] bg-amber-400/80"
@@ -150,6 +156,24 @@ export function TouchControls({
         </span>
       </div>
 
+      {/* Airbrake hold button next to throttle */}
+      <button
+        type="button"
+        aria-label="Hold airbrake"
+        tabIndex={-1}
+        onPointerDown={(e) => {
+          e.preventDefault();
+          e.currentTarget.setPointerCapture(e.pointerId);
+          onBrakeChange(true);
+        }}
+        onPointerUp={() => onBrakeChange(false)}
+        onPointerCancel={() => onBrakeChange(false)}
+        onLostPointerCapture={() => onBrakeChange(false)}
+        className="flex h-12 w-11 flex-col items-center justify-center rounded border border-amber-400/45 bg-[#12161f]/80 font-mono-hud text-[9px] font-semibold text-amber-200 active:bg-amber-500/40 touch-game"
+      >
+        <span>BRK</span>
+      </button>
+
       {/* Virtual flight stick */}
       <div
         aria-label="Flight control stick"
@@ -157,7 +181,8 @@ export function TouchControls({
         onPointerMove={handleStickMove}
         onPointerUp={handleStickUp}
         onPointerCancel={handleStickUp}
-        className="relative flex h-32 w-32 items-center justify-center rounded-full border border-cyan-300/40 bg-[#081221]/55 touch-none"
+        onLostPointerCapture={handleStickUp}
+        className="relative flex h-32 w-32 items-center justify-center rounded-full border border-cyan-300/40 bg-[#081221]/55 touch-game"
       >
         <div className="h-16 w-16 rounded-full border border-cyan-300/20" aria-hidden="true" />
         <div
@@ -267,6 +292,7 @@ export function TouchControls({
         }}
         onPointerUp={() => onCannonChange(false)}
         onPointerCancel={() => onCannonChange(false)}
+        onLostPointerCapture={() => onCannonChange(false)}
         style={{ width: primarySize, height: primarySize }}
         className="flex flex-col items-center justify-center rounded-full border-2 border-cyan-300 bg-cyan-500/30 text-white active:bg-cyan-400/60"
       >
@@ -278,6 +304,7 @@ export function TouchControls({
 
   return (
     <div
+      style={{ opacity: controlOpacity }}
       className={`pointer-events-none fixed inset-x-0 bottom-0 z-30 flex items-end justify-between safe-pad ${
         isLeftHanded ? 'flex-row-reverse' : 'flex-row'
       }`}
