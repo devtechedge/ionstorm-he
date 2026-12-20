@@ -65,7 +65,7 @@ export function MenuDrawers({
       <div className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded border border-slate-600/60 bg-[#0b1729] text-slate-100 shadow-2xl">
         {/* Header tabs */}
         <div className="flex items-center justify-between gap-2 border-b border-slate-700/80 px-4 py-3 sm:px-6">
-          <div className="flex items-center gap-1 overflow-x-auto">
+          <div className="flex items-center gap-1 overflow-x-auto touch-scroll">
             {(['operations', 'hangar', 'records', 'settings'] as MenuTab[]).map((tab) => (
               <button
                 key={tab}
@@ -288,7 +288,7 @@ export function MenuDrawers({
                       <div className="flex items-center gap-4 font-mono-hud text-xs">
                         <span className="text-slate-300">Best: {rec.bestScore}</span>
                         <span className="text-slate-400">
-                          Time: {rec.bestTimeSec !== null ? `${rec.bestTimeSec}s` : '—'}
+                          Time: {rec.bestTimeSec !== null ? `${rec.bestTimeSec}s` : '-'}
                         </span>
                         <span className="inline-flex items-center gap-1 capitalize text-amber-300">
                           <Award className="h-3.5 w-3.5" />
