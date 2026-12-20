@@ -72,7 +72,7 @@ A mobile-first, first-person 3D fighter-jet combat game and installable PWA buil
 | State | Zustand |
 | Audio | Web Audio API, fully procedural |
 | Language | TypeScript 5.9 |
-| Tests | Bun test runner on Node's built-in test module |
+| Tests | Bun test runner for simulation units, Playwright for browser smoke |
 
 ## Getting started
 
@@ -91,9 +91,14 @@ bun run lint       # eslint
 bun test           # simulation test suite
 bun run build      # production build
 bun run verify     # typecheck, lint, test and build together
+bun run test:e2e   # Playwright smoke suite
 ```
 
-`npm install` and `npm run dev` work the same way; `bun.lock` is committed for reproducible installs. GitHub Actions runs the same verification pipeline on every push and pull request to `main` (`.github/workflows/ci.yml`), and Playwright smoke scenarios live in `tests/e2e/smoke.spec.ts`.
+Run `bunx playwright install chromium` once before the e2e suite. `npm install` and `npm run dev` work the same way; `bun.lock` is committed for reproducible installs. GitHub Actions runs the verification pipeline and the Playwright smoke suite on every push and pull request to `main` (`.github/workflows/ci.yml`).
+
+## Security
+
+This is a fully client-side game with no accounts or backend. The threat model and the private reporting route are in [SECURITY.md](SECURITY.md).
 
 ## Architecture
 
