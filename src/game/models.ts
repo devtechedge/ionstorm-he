@@ -93,13 +93,13 @@ export function buildVX9Wraith(tex: ProceduralTexturePack, isSoftwareGl: boolean
     bevelSize: 0.06,
     bevelSegments: 2,
   });
-  chineGeo.rotateX(Math.PI / 2);
+  chineGeo.rotateX(-Math.PI / 2);
   const chineR = new THREE.Mesh(chineGeo, darkTrimMat);
-  chineR.position.set(0, 0.09, -0.5);
+  chineR.position.set(0, -0.11, -0.5);
   root.add(chineR);
   const chineL = new THREE.Mesh(chineGeo, darkTrimMat);
   chineL.scale.x = -1;
-  chineL.position.set(0, 0.09, -0.5);
+  chineL.position.set(0, -0.11, -0.5);
   root.add(chineL);
 
   // Sharp stealth nose cone + dielectric radome collar + EO/IR chin pod + pitot
@@ -163,13 +163,15 @@ export function buildVX9Wraith(tex: ProceduralTexturePack, isSoftwareGl: boolean
   const canopy = new THREE.Mesh(canopyGeo, canopyMat);
   canopy.position.set(0, 0.52, -2.55);
   root.add(canopy);
-  const canopyFrame = new THREE.Mesh(new THREE.TorusGeometry(0.64, 0.048, 6, 16, Math.PI), darkTrimMat);
-  canopyFrame.position.set(0, 0.45, -1.65);
-  canopyFrame.rotation.x = -0.35;
+  const canopyFrame = new THREE.Mesh(new THREE.TorusGeometry(0.58, 0.042, 6, 16, Math.PI), darkTrimMat);
+  canopyFrame.scale.set(1.0, 0.68, 1.0);
+  canopyFrame.position.set(0, 0.5, -1.68);
+  canopyFrame.rotation.x = -0.32;
   root.add(canopyFrame);
-  const frontArch = new THREE.Mesh(new THREE.TorusGeometry(0.56, 0.036, 6, 14, Math.PI), titaniumMat);
-  frontArch.position.set(0, 0.42, -3.55);
-  frontArch.rotation.x = -0.58;
+  const frontArch = new THREE.Mesh(new THREE.TorusGeometry(0.52, 0.032, 6, 14, Math.PI), titaniumMat);
+  frontArch.scale.set(0.92, 0.6, 1.0);
+  frontArch.position.set(0, 0.45, -3.5);
+  frontArch.rotation.x = -0.52;
   root.add(frontArch);
 
   // Swept cranked-arrow delta wings (extruded w/ beveled airfoil edge) + leading-edge titanium strips
@@ -188,21 +190,21 @@ export function buildVX9Wraith(tex: ProceduralTexturePack, isSoftwareGl: boolean
     bevelSize: 0.06,
     bevelSegments: 2,
   });
-  wingGeo.rotateX(Math.PI / 2);
+  wingGeo.rotateX(-Math.PI / 2);
 
   const rightWing = new THREE.Mesh(wingGeo, hullMat);
-  rightWing.position.set(0.2, 0.0, -0.4);
+  rightWing.position.set(0.2, -0.1, -0.4);
   root.add(rightWing);
   const leftWing = new THREE.Mesh(wingGeo, hullMat);
   leftWing.scale.x = -1;
-  leftWing.position.set(-0.2, 0.0, -0.4);
+  leftWing.position.set(-0.2, -0.1, -0.4);
   root.add(leftWing);
 
   // Cyan formation slime lights on wingroots
-  const slimeGeo = new THREE.BoxGeometry(0.14, 0.05, 1.35);
+  const slimeGeo = new THREE.BoxGeometry(0.14, 0.045, 1.25);
   [-1.95, 1.95].forEach((x) => {
     const s = new THREE.Mesh(slimeGeo, cyanGlowMat);
-    s.position.set(x, 0.28, -0.6);
+    s.position.set(x, 0.16, 0.25);
     root.add(s);
   });
 
@@ -214,13 +216,13 @@ export function buildVX9Wraith(tex: ProceduralTexturePack, isSoftwareGl: boolean
   canardShape.lineTo(0, -0.55);
   canardShape.closePath();
   const canardGeo = new THREE.ExtrudeGeometry(canardShape, { depth: 0.08, bevelEnabled: true, bevelThickness: 0.025, bevelSize: 0.025, bevelSegments: 1 });
-  canardGeo.rotateX(Math.PI / 2);
+  canardGeo.rotateX(-Math.PI / 2);
   const canardR = new THREE.Mesh(canardGeo, titaniumMat);
-  canardR.position.set(0.92, 0.08, -4.45);
+  canardR.position.set(0.92, -0.02, -4.45);
   root.add(canardR);
   const canardL = new THREE.Mesh(canardGeo, titaniumMat);
   canardL.scale.x = -1;
-  canardL.position.set(-0.92, 0.08, -4.45);
+  canardL.position.set(-0.92, -0.02, -4.45);
   root.add(canardL);
 
   // Control surfaces (moving ailerons/elevons + swept canted twin rudders)
@@ -338,11 +340,16 @@ export function buildVX9Wraith(tex: ProceduralTexturePack, isSoftwareGl: boolean
     grp.add(finB);
     root.add(grp);
   };
-  [-3.25, -4.65, 3.25, 4.65].forEach((x) => {
+  [
+    { x: -3.25, z: 1.05 },
+    { x: -4.65, z: 1.8 },
+    { x: 3.25, z: 1.05 },
+    { x: 4.65, z: 1.8 },
+  ].forEach(({ x, z }) => {
     const pylon = new THREE.Mesh(pylonGeo, darkTrimMat);
-    pylon.position.set(x, -0.18, 0.65);
+    pylon.position.set(x, -0.22, z);
     root.add(pylon);
-    mountMissile(x, -0.4, 0.72);
+    mountMissile(x, -0.44, z - 0.1);
   });
   // Wingtip launch rails + slim missiles
   [-6.62, 6.62].forEach((x) => {
@@ -460,72 +467,72 @@ export function buildWraithCockpit(tex: ProceduralTexturePack): CockpitRig {
   rightRail.position.set(0.98, -0.5, -0.4);
   root.add(rightRail);
 
-  // Streamlined lower angled glareshield / instrument coaming (~33% slimmer vertically)
-  const dash = new THREE.Mesh(new THREE.BoxGeometry(1.88, 0.24, 0.66), frameMat);
-  dash.position.set(0, -0.62, -0.96);
+  // Streamlined lower angled glareshield / instrument coaming
+  const dash = new THREE.Mesh(new THREE.BoxGeometry(1.88, 0.22, 0.66), frameMat);
+  dash.position.set(0, -0.59, -1.06);
   dash.rotation.x = 0.2;
   root.add(dash);
 
-  // Crisp metallic MFD bezels framing the 3 live displays
+  // Crisp metallic MFD bezels framing the 3 live displays (fitted cleanly inside camera frustum)
   const bezelMat = new THREE.MeshStandardMaterial({ color: 0x263244, metalness: 0.82, roughness: 0.3 });
-  const mfdSideBezel = new THREE.BoxGeometry(0.365, 0.275, 0.02);
-  const mfdCenterBezel = new THREE.BoxGeometry(0.385, 0.255, 0.02);
-  const mfdGeo = new THREE.PlaneGeometry(0.34, 0.25);
+  const mfdSideBezel = new THREE.BoxGeometry(0.325, 0.23, 0.02);
+  const mfdCenterBezel = new THREE.BoxGeometry(0.345, 0.22, 0.02);
+  const mfdGeo = new THREE.PlaneGeometry(0.305, 0.21);
 
   const mfdL = new THREE.Mesh(mfdGeo, new THREE.MeshBasicMaterial({ map: tex.mfdLeft }));
-  mfdL.position.set(-0.43, -0.48, -0.66);
-  mfdL.rotation.x = -0.28;
-  mfdL.rotation.y = 0.16;
+  mfdL.position.set(-0.42, -0.41, -0.89);
+  mfdL.rotation.x = -0.2;
+  mfdL.rotation.y = 0.15;
   const bzL = new THREE.Mesh(mfdSideBezel, bezelMat);
   bzL.position.z = -0.012;
   mfdL.add(bzL);
   root.add(mfdL);
 
-  const mfdC = new THREE.Mesh(new THREE.PlaneGeometry(0.36, 0.23), new THREE.MeshBasicMaterial({ map: tex.mfdCenter }));
-  mfdC.position.set(0, -0.5, -0.69);
-  mfdC.rotation.x = -0.28;
+  const mfdC = new THREE.Mesh(new THREE.PlaneGeometry(0.32, 0.198), new THREE.MeshBasicMaterial({ map: tex.mfdCenter }));
+  mfdC.position.set(0, -0.42, -0.92);
+  mfdC.rotation.x = -0.2;
   const bzC = new THREE.Mesh(mfdCenterBezel, bezelMat);
   bzC.position.z = -0.012;
   mfdC.add(bzC);
   root.add(mfdC);
 
   const mfdR = new THREE.Mesh(mfdGeo, new THREE.MeshBasicMaterial({ map: tex.mfdRight }));
-  mfdR.position.set(0.43, -0.48, -0.66);
-  mfdR.rotation.x = -0.28;
-  mfdR.rotation.y = -0.16;
+  mfdR.position.set(0.42, -0.41, -0.89);
+  mfdR.rotation.x = -0.2;
+  mfdR.rotation.y = -0.15;
   const bzR = new THREE.Mesh(mfdSideBezel, bezelMat);
   bzR.position.z = -0.012;
   mfdR.add(bzR);
   root.add(mfdR);
 
   // Sleek HUD Combiner glass angled cleanly above center coaming
-  const hudFrameL = new THREE.Mesh(new THREE.BoxGeometry(0.011, 0.26, 0.015), trimMat);
-  hudFrameL.position.set(-0.26, -0.26, -0.92);
+  const hudFrameL = new THREE.Mesh(new THREE.BoxGeometry(0.011, 0.22, 0.015), trimMat);
+  hudFrameL.position.set(-0.26, -0.195, -0.94);
   hudFrameL.rotation.x = -0.34;
   hudFrameL.rotation.z = -0.05;
   root.add(hudFrameL);
-  const hudFrameR = new THREE.Mesh(new THREE.BoxGeometry(0.011, 0.26, 0.015), trimMat);
-  hudFrameR.position.set(0.26, -0.26, -0.92);
+  const hudFrameR = new THREE.Mesh(new THREE.BoxGeometry(0.011, 0.22, 0.015), trimMat);
+  hudFrameR.position.set(0.26, -0.195, -0.94);
   hudFrameR.rotation.x = -0.34;
   hudFrameR.rotation.z = 0.05;
   root.add(hudFrameR);
-  const hudGlass = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.24), hudGlassMat);
-  hudGlass.position.set(0, -0.26, -0.92);
+  const hudGlass = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.2), hudGlassMat);
+  hudGlass.position.set(0, -0.195, -0.94);
   hudGlass.rotation.x = -0.34;
   root.add(hudGlass);
   const hudBaseBar = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.02, 0.036), trimMat);
-  hudBaseBar.position.set(0, -0.38, -0.87);
+  hudBaseBar.position.set(0, -0.31, -0.91);
   root.add(hudBaseBar);
 
-  // Master Caution warning light bar
+  // Master Caution warning light bar mounted cleanly on top of the HUD base bar
   const warningMat = new THREE.MeshStandardMaterial({
     color: 0x3b2210,
     emissive: 0xf5a524,
     emissiveIntensity: 0.0,
     roughness: 0.25,
   });
-  const warningLight = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.026, 0.03), warningMat);
-  warningLight.position.set(0, -0.38, -0.8);
+  const warningLight = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.018, 0.022), warningMat);
+  warningLight.position.set(0, -0.295, -0.895);
   root.add(warningLight);
 
   // Animated control stick
@@ -644,7 +651,7 @@ export function buildEnemyMesh(
     wingShape.lineTo(2.4, -3.4);
     wingShape.closePath();
     const wingGeo = new THREE.ExtrudeGeometry(wingShape, { depth: 0.28, bevelEnabled: true, bevelThickness: 0.08, bevelSize: 0.06, bevelSegments: 1 });
-    wingGeo.rotateX(Math.PI / 2);
+    wingGeo.rotateX(-Math.PI / 2);
     const wingR = new THREE.Mesh(wingGeo, trimMat);
     wingR.position.set(0.2, 0.1, 1.4);
     root.add(wingR);
@@ -737,9 +744,9 @@ export function buildEnemyMesh(
       bevelThickness: 0.28,
       bevelSize: 0.24,
     });
-    crescentGeo.rotateX(Math.PI / 2);
+    crescentGeo.rotateX(-Math.PI / 2);
     const wing = new THREE.Mesh(crescentGeo, mainMat);
-    wing.position.y = 0.45;
+    wing.position.y = -0.35;
     root.add(wing);
     const bladeStrip = new THREE.Mesh(new THREE.BoxGeometry(13.5, 0.26, 0.65), energyMat);
     bladeStrip.position.set(0, 0.18, -2.0);

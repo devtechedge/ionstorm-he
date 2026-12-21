@@ -14,7 +14,7 @@ function trackErrors(page: Page): { pageErrors: string[]; failedAssets: string[]
   return { pageErrors, failedAssets };
 }
 
-test.describe('IONSTORM: SKYFRONT - OVERDRIVE IV E2E suite', () => {
+test.describe('IONSTORM: SKYFRONT — OVERDRIVE IV E2E suite', () => {
   test('desktop title screen renders canvas, branding, and mission selector', async ({ page }) => {
     const { pageErrors, failedAssets } = trackErrors(page);
     await page.setViewportSize({ width: 1920, height: 1080 });
@@ -77,13 +77,16 @@ test.describe('IONSTORM: SKYFRONT - OVERDRIVE IV E2E suite', () => {
     expect(mslMatch, `Unexpected missile HUD text: ${initialMslText}`).toBeTruthy();
     const startMissiles = Number(mslMatch![1]);
 
-    // Hold Space and poll while the key is down: under software GL the loop may
-    // process only a few frames in a fixed sleep, so heat must be awaited, not timed.
+    // Focus canvas and hold Space while polling so slow software GL still records firing
+    await page.locator('canvas').click({ position: { x: 720, y: 450 } });
     await page.keyboard.down('Space');
-    await expect
-      .poll(async () => (await gunEl.textContent()) ?? '', { timeout: 15_000 })
-      .not.toBe('GUN 100%');
-    await page.keyboard.up('Space');
+    try {
+      await expect
+        .poll(async () => (await gunEl.textContent()) ?? '', { timeout: 15000 })
+        .not.toBe('GUN 100%');
+    } finally {
+      await page.keyboard.up('Space');
+    }
 
     // Launch guided missile with E and verify count decrements
     await page.keyboard.press('e');
@@ -94,7 +97,7 @@ test.describe('IONSTORM: SKYFRONT - OVERDRIVE IV E2E suite', () => {
           const m = txt.match(/MSL (\d+)\//);
           return m ? Number(m[1]) : startMissiles;
         },
-        { timeout: 5000 }
+        { timeout: 10000 }
       )
       .toBeLessThan(startMissiles);
 
@@ -116,24 +119,43 @@ test.describe('IONSTORM: SKYFRONT - OVERDRIVE IV E2E suite', () => {
     await page.goto('/?autostart=1&mission=redline');
     await expect(page.getByTestId('hud-speed')).toBeVisible();
 
-    // Let simulation run briefly so ReplayRecorder buffers multiple frames
-    await page.waitForTimeout(2500);
+    // Wait for simulation to genuinely advance (even under slow software WebGL) so ReplayRecorder buffers >= 2 frames
+    const mslEl = page.locator('span', { hasText: /^MSL \d+\/\d+$/ }).first();
+    const gunEl = page.locator('span', { hasText: /^GUN / }).first();
+    const startSpeed = (await page.getByTestId('hud-speed').textContent()) ?? '';
+    await page.locator('canvas').click({ position: { x: 720, y: 450 } });
+    await page.keyboard.down('Space');
+    try {
+      await expect
+        .poll(
+          async () => {
+            const g = (await gunEl.textContent()) ?? '';
+            const s = (await page.getByTestId('hud-speed').textContent()) ?? '';
+            return g !== 'GUN 100%' || s !== startSpeed;
+          },
+          { timeout: 15000 }
+        )
+        .toBe(true);
+    } finally {
+      await page.keyboard.up('Space');
+    }
     await page.keyboard.press('e');
-    await page.waitForTimeout(500);
+    await expect
+      .poll(async () => (await mslEl.textContent()) ?? '', { timeout: 10000 })
+      .not.toMatch(/^MSL 8\/8$/);
 
     await page.getByRole('button', { name: 'Pause mission' }).click();
     await expect(page.getByRole('button', { name: 'Resume Flight' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Controls & Settings' })).toBeVisible();
 
     await page.getByRole('button', { name: 'Controls & Settings' }).click();
-    await expect(page.getByTestId('menu-content')).toBeVisible();
+    await expect(page.locator('.touch-scroll')).toBeVisible();
     await expect(page.getByText(/Control Opacity/i)).toBeVisible();
     await page.getByRole('button', { name: /Close|Done/i }).first().click();
 
     // Enter Combat Replay from Pause modal and exercise play/pause, speed, camera & scrubber
     const replayBtn = page.getByRole('button', { name: 'Watch Replay' });
-    await expect(page.getByRole('button', { name: 'Resume Flight' })).toBeVisible();
-    await expect(replayBtn).toBeVisible({ timeout: 15_000 });
+    await expect(replayBtn).toBeVisible();
     await replayBtn.click();
 
     const replayBar = page.getByTestId('replay-bar');

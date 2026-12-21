@@ -14,11 +14,11 @@ interface TouchControlsProps {
   onAction: (action: 'missile' | 'ion' | 'flare' | 'shield' | 'cycle') => void;
 }
 
-function capturePointer(element: Element, pointerId: number): void {
+function safeSetPointerCapture(el: Element, pointerId: number): void {
   try {
-    element.setPointerCapture(pointerId);
+    el.setPointerCapture(pointerId);
   } catch {
-    // Synthetic or already released pointer: capture is best effort.
+    // Ignore NotFoundError on synthetic or already-ended pointers
   }
 }
 
@@ -86,7 +86,7 @@ export function TouchControls({
 
   const handleStickDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (stickPointerId.current !== null) return;
-    capturePointer(e.currentTarget, e.pointerId);
+    safeSetPointerCapture(e.currentTarget, e.pointerId);
     stickPointerId.current = e.pointerId;
     const rect = e.currentTarget.getBoundingClientRect();
     stickOrigin.current = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
@@ -129,7 +129,7 @@ export function TouchControls({
         aria-valuenow={throttlePct}
         tabIndex={-1}
         onPointerDown={(e) => {
-          capturePointer(e.currentTarget, e.pointerId);
+          safeSetPointerCapture(e.currentTarget, e.pointerId);
           throttlePointerId.current = e.pointerId;
           updateThrottle(e.clientY);
         }}
@@ -174,7 +174,7 @@ export function TouchControls({
         onPointerDown={(e) => {
           e.preventDefault();
           if (brakePointerId.current !== null) return;
-          capturePointer(e.currentTarget, e.pointerId);
+          safeSetPointerCapture(e.currentTarget, e.pointerId);
           brakePointerId.current = e.pointerId;
           onBrakeChange(true);
         }}
@@ -312,7 +312,7 @@ export function TouchControls({
         onPointerDown={(e) => {
           e.preventDefault();
           if (cannonPointerId.current !== null) return;
-          capturePointer(e.currentTarget, e.pointerId);
+          safeSetPointerCapture(e.currentTarget, e.pointerId);
           cannonPointerId.current = e.pointerId;
           onCannonChange(true);
         }}

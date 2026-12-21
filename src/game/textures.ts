@@ -56,29 +56,30 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     hCtx.fillStyle = `rgba(${shade}, ${shade + 10}, ${shade + 22}, 0.24)`;
     hCtx.fillRect(0, y, 512, 1);
   }
-  // Low-visibility tactical stealth tone panels
-  hCtx.fillStyle = 'rgba(24, 34, 46, 0.52)';
+  // Low-visibility tactical stealth tone panels (subtle graphite-titanium shifts)
+  hCtx.fillStyle = 'rgba(32, 44, 58, 0.22)';
   hCtx.fillRect(0, 0, 128, 128);
   hCtx.fillRect(256, 128, 128, 128);
   hCtx.fillRect(128, 320, 128, 64);
-  hCtx.fillStyle = 'rgba(138, 160, 188, 0.28)';
+  hCtx.fillStyle = 'rgba(138, 160, 188, 0.14)';
   hCtx.fillRect(128, 64, 128, 64);
   hCtx.fillRect(384, 256, 128, 128);
   hCtx.fillRect(0, 256, 128, 64);
   // Subtle panel edge weathering highlights
-  hCtx.strokeStyle = 'rgba(200, 218, 240, 0.14)';
-  hCtx.lineWidth = 2;
+  hCtx.strokeStyle = 'rgba(200, 218, 240, 0.1)';
+  hCtx.lineWidth = 1.5;
   for (let x = 2; x < 512; x += 128) {
     hCtx.beginPath();
     hCtx.moveTo(x, 0);
     hCtx.lineTo(x, 512);
     hCtx.stroke();
   }
-  // Crisp dark panel seams + swept stealth sawtooth splice
-  hCtx.strokeStyle = '#141c26';
-  hCtx.lineWidth = 3;
+  // Crisp low-contrast panel seams + swept stealth sawtooth splice
+  hCtx.strokeStyle = 'rgba(20, 28, 38, 0.42)';
+  hCtx.lineWidth = 2;
   for (let x = 0; x <= 512; x += 128) {
     hCtx.beginPath();
+    hCtx.moveTo(0, 0);
     hCtx.moveTo(x, 0);
     hCtx.lineTo(x, 512);
     hCtx.stroke();

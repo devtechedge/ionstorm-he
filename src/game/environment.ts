@@ -265,10 +265,10 @@ export function buildMissionEnvironment(mission: MissionDef): BuiltEnvironment {
   const shadowColor = new THREE.Color(p.cloudShadow);
   const cloudMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
-    roughness: 0.94,
+    emissive: new THREE.Color(p.fogColor),
+    emissiveIntensity: mission.id === 'black_zenith' ? 0.08 : 0.22,
+    roughness: 0.98,
     metalness: 0.0,
-    transparent: true,
-    opacity: mission.id === 'cloudbreak' ? 0.93 : 0.88,
   });
   const cloudMesh = new THREE.InstancedMesh(cloudGeo, cloudMat, count);
   cloudMesh.frustumCulled = false;
@@ -347,32 +347,65 @@ export function buildMissionEnvironment(mission: MissionDef): BuiltEnvironment {
   cloudMesh.computeBoundingSphere();
   group.add(cloudMesh);
 
-  // High-altitude sheared cirrus streaks (enhances altitude and flight-speed parallax)
-  if (mission.id !== 'black_zenith') {
-    const cirrusCount = mission.id === 'cloudbreak' ? 18 : 26;
-    const cirrusGeo = new THREE.PlaneGeometry(1, 1);
-    cirrusGeo.rotateX(-Math.PI / 2);
-    const cirrusMat = new THREE.MeshBasicMaterial({
-      color: p.cloudTint,
-      transparent: true,
-      opacity: mission.id === 'cloudbreak' ? 0.1 : 0.16,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    });
-    const cirrusMesh = new THREE.InstancedMesh(cirrusGeo, cirrusMat, cirrusCount);
-    cirrusMesh.frustumCulled = false;
-    for (let i = 0; i < cirrusCount; i++) {
-      const a = rng() * Math.PI * 2;
-      const r = 450 + rng() * 2900;
-      dummyPos.set(Math.cos(a) * r, 1180 + rng() * 340, -900 + Math.sin(a) * r);
-      dummyQuat.setFromEuler(new THREE.Euler(0, 0.35 + (rng() - 0.5) * 0.25, 0));
-      dummyScale.set(220 + rng() * 340, 1, 28 + rng() * 52);
-      dummyMat.compose(dummyPos, dummyQuat, dummyScale);
-      cirrusMesh.setMatrixAt(i, dummyMat);
+  // High-altitude feathered cirrus streaks (soft procedural wisps, zero hard plane edges)
+  let cirrusTex: THREE.CanvasTexture | null = null;
+  if (mission.id !== 'black_zenith' && typeof document !== 'undefined') {
+    const cCanvas = document.createElement('canvas');
+    cCanvas.width = 256;
+    cCanvas.height = 64;
+    const cCtx = cCanvas.getContext('2d');
+    if (cCtx) {
+      cCtx.clearRect(0, 0, 256, 64);
+      for (let w = 0; w < 9; w++) {
+        const cx = 36 + rng() * 184;
+        const cy = 18 + rng() * 28;
+        const rx = 28 + rng() * 68;
+        const ry = 4 + rng() * 9;
+        const grad = cCtx.createRadialGradient(cx, cy, 1, cx, cy, rx);
+        grad.addColorStop(0, 'rgba(255,255,255,0.42)');
+        grad.addColorStop(0.5, 'rgba(255,255,255,0.18)');
+        grad.addColorStop(1, 'rgba(255,255,255,0)');
+        cCtx.save();
+        cCtx.translate(cx, cy);
+        cCtx.scale(1, ry / rx);
+        cCtx.translate(-cx, -cy);
+        cCtx.fillStyle = grad;
+        cCtx.beginPath();
+        cCtx.arc(cx, cy, rx, 0, Math.PI * 2);
+        cCtx.fill();
+        cCtx.restore();
+      }
+      cirrusTex = new THREE.CanvasTexture(cCanvas);
+      cirrusTex.needsUpdate = true;
     }
-    cirrusMesh.instanceMatrix.needsUpdate = true;
-    cirrusMesh.computeBoundingSphere();
-    group.add(cirrusMesh);
+
+    if (cirrusTex) {
+      const cirrusCount = mission.id === 'cloudbreak' ? 18 : 26;
+      const cirrusGeo = new THREE.PlaneGeometry(1, 1);
+      cirrusGeo.rotateX(-Math.PI / 2);
+      const cirrusMat = new THREE.MeshBasicMaterial({
+        color: p.cloudTint,
+        map: cirrusTex,
+        transparent: true,
+        opacity: mission.id === 'cloudbreak' ? 0.34 : 0.42,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
+      const cirrusMesh = new THREE.InstancedMesh(cirrusGeo, cirrusMat, cirrusCount);
+      cirrusMesh.frustumCulled = false;
+      for (let i = 0; i < cirrusCount; i++) {
+        const a = rng() * Math.PI * 2;
+        const r = 450 + rng() * 2900;
+        dummyPos.set(Math.cos(a) * r, 1180 + rng() * 340, -900 + Math.sin(a) * r);
+        dummyQuat.setFromEuler(new THREE.Euler(0, 0.35 + (rng() - 0.5) * 0.25, 0));
+        dummyScale.set(420 + rng() * 520, 1, 95 + rng() * 140);
+        dummyMat.compose(dummyPos, dummyQuat, dummyScale);
+        cirrusMesh.setMatrixAt(i, dummyMat);
+      }
+      cirrusMesh.instanceMatrix.needsUpdate = true;
+      cirrusMesh.computeBoundingSphere();
+      group.add(cirrusMesh);
+    }
   }
 
   const metalMat = new THREE.MeshStandardMaterial({
@@ -390,6 +423,7 @@ export function buildMissionEnvironment(mission: MissionDef): BuiltEnvironment {
   addMissionLandmarks(mission.id, group, metalMat, braceMat, animatedParts, rng);
 
   const dispose = () => {
+    cirrusTex?.dispose();
     group.traverse((obj) => {
       if ((obj as THREE.Mesh).geometry) (obj as THREE.Mesh).geometry.dispose();
       const mat = (obj as THREE.Mesh).material;

@@ -568,6 +568,9 @@ export class IonstormEngine {
       this.input.clearAll();
       if (document.pointerLockElement) document.exitPointerLock?.();
     }
+    if (mode === 'paused') {
+      this.emitHud();
+    }
   }
 
   public unlockAudio(): void {
@@ -786,6 +789,33 @@ export class IonstormEngine {
       this.spawnSingleEnemy('shielded', 'AEG-03', { x: -240, y: 655, z: -220 }, 2, false, false);
       this.updateCamera(FIXED_DT);
     } else {
+      const initQ = new THREE.Quaternion(
+        this.aircraft.quaternion.x,
+        this.aircraft.quaternion.y,
+        this.aircraft.quaternion.z,
+        this.aircraft.quaternion.w
+      );
+      const fwd0 = getAircraftForward(this.aircraft.quaternion);
+      const up0 = getAircraftUp(this.aircraft.quaternion);
+      const right0 = getAircraftRight(this.aircraft.quaternion);
+      const p0 = this.aircraft.position;
+      const mode0 = this.profile.settings.cameraMode;
+      if (mode0 === 'wing') {
+        this.camPosCurrent.set(
+          p0.x + right0.x * 15 - fwd0.x * 9 + up0.x * 4,
+          p0.y + right0.y * 15 - fwd0.y * 9 + up0.y * 4,
+          p0.z + right0.z * 15 - fwd0.z * 9 + up0.z * 4
+        );
+      } else if (mode0 === 'tactical') {
+        this.camPosCurrent.set(p0.x, p0.y + 185, p0.z + 125);
+      } else {
+        this.camPosCurrent.set(
+          p0.x - fwd0.x * 23 + up0.x * 6.5,
+          p0.y - fwd0.y * 23 + up0.y * 6.5,
+          p0.z - fwd0.z * 23 + up0.z * 6.5
+        );
+      }
+      this.camQuatCurrent.copy(initQ);
       this.evaluateWaves(0);
     }
   }
