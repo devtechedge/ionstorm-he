@@ -149,7 +149,7 @@ test.describe('IONSTORM: SKYFRONT — OVERDRIVE IV E2E suite', () => {
     await expect(page.getByRole('button', { name: 'Controls & Settings' })).toBeVisible();
 
     await page.getByRole('button', { name: 'Controls & Settings' }).click();
-    await expect(page.locator('.touch-scroll')).toBeVisible();
+    await expect(page.getByTestId('menu-content')).toBeVisible();
     await expect(page.getByText(/Control Opacity/i)).toBeVisible();
     await page.getByRole('button', { name: /Close|Done/i }).first().click();
 
