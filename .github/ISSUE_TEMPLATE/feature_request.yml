@@ -1,0 +1,39 @@
+name: Feature request
+description: Suggest a gameplay, accessibility, control or presentation improvement.
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What would you like to improve
+      description: Describe the gameplay or usability problem first, then the change you have in mind.
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Flight model and feel
+        - Weapons, missiles and countermeasures
+        - Enemy AI and bosses
+        - Missions and objectives
+        - HUD, MFDs and readability
+        - Touch, gamepad or keyboard controls
+        - Performance and PWA
+        - Documentation
+        - Other
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Any other approach you thought about, or what the game does today.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checks
+      options:
+        - label: I searched existing issues for a similar request.
+          required: true
+        - label: This request keeps the game fully client-side with procedural assets only.
+          required: true

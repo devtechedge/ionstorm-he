@@ -1,0 +1,67 @@
+name: Bug report
+description: Something in the flight model, mission flow, controls or HUD is not working as expected.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. For security issues, please follow SECURITY.md instead of opening a public issue.
+  - type: input
+    id: where
+    attributes:
+      label: Where did it happen
+      description: Local dev, a production deploy, or a specific URL.
+      placeholder: https://ionstorm-air-combat-devtechedge1.vercel.app
+  - type: dropdown
+    id: operation
+    attributes:
+      label: Operation
+      options:
+        - OP-01 Redline
+        - OP-02 Cloudbreak
+        - OP-03 Ion Divide
+        - OP-04 Black Zenith
+        - Title screen / menus / hangar
+        - Not mission specific
+  - type: dropdown
+    id: input
+    attributes:
+      label: Control scheme
+      options:
+        - Keyboard and mouse
+        - Touch (mobile landscape)
+        - Gamepad
+        - Gyroscope
+        - Other or not input related
+  - type: input
+    id: device
+    attributes:
+      label: Device and browser
+      placeholder: Windows 11 laptop, Chrome 142 / iPhone 15, Safari
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected and what actually happened.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Deploy OP-01 Redline
+        2. ...
+        3. ...
+  - type: textarea
+    id: extras
+    attributes:
+      label: Screenshots or console output
+      description: Drag in a screenshot or paste any console errors. Avoid pasting tokens or personal data.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checks
+      options:
+        - label: I searched existing issues for this problem.
+          required: true

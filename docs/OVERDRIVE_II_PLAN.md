@@ -1,5 +1,12 @@
 # IONSTORM: SKYFRONT - OVERDRIVE II Engineering Plan
 
+> **Historical plan, kept for reference.** This document records the original OVERDRIVE II
+> engineering plan (shipped as v0.2.0 and extended through v0.3.0 and v0.4.0). The audit
+> notes in sections 1 to 3 describe the prototype as it stood before that work: the package
+> is now `ionstorm-he` with a committed `bun.lock` and MIT `LICENSE`, the repository has
+> full git history with CI, and `src/game/engine.ts` is longer than the figure quoted below.
+> Read it as the starting scope, not as current repository state.
+
 ## 1. Repository Audit Summary
 
 Audited on the current workspace (`package.json` name `ai-studio-applet`, Next.js 15 App Router, React 19, TypeScript 5.9, Three.js 0.187, Zustand 5.1, Tailwind CSS v4). Note: no `.git` metadata or remote CLI credentials are mounted in this container; CI workflows, package scripts, and deployment docs are updated for `devtechedge/ionstorm-he` / Vercel project `ionstorm-air-combat` (`main`).

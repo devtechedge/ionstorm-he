@@ -2,6 +2,32 @@
 
 All notable changes to **IONSTORM: SKYFRONT** are documented in this file.
 
+## [0.4.0] - OVERDRIVE IV
+
+### Added
+- **Sub-system missile resolution (`src/game/collision.ts`, `src/game/engine.ts`)**: proximity-fused missile blasts resolve to the nearest live sub-system within fuse + hitbox radius, so missiles can destroy Archon-IX ion generators, the dorsal shield relay and Guardian defense nodes. Component hits deal 90% of the raw damage to the component and bleed only 40% to hull/shield.
+- **Off-screen contact cues (`src/game/hud.ts`, `components/FlightHud.tsx`)**: contacts outside the frame or behind the camera collapse to rotated frame-edge arrows, and both radar scopes mark contacts above or below the aircraft with altitude ticks.
+- **Time-of-flight enemy gun lead (`src/game/weapons.ts`, `src/game/engine.ts`)**: enemy guns lead by distance / projectile speed scaled by track quality instead of a fixed 0.25 s, with range-based dispersion.
+- **Formation spawns and arena boundary (`src/game/missionDirector.ts`, `src/game/ai.ts`)**: wave members fill a 2-D formation disc with an altitude layer, and retreating aircraft turn back at the 3400 m arena boundary.
+- **Unit coverage for input and HUD helpers**: `src/game/input.test.ts` and `src/game/hud.test.ts` run alongside the simulation suite.
+
+### Changed
+- **30 Hz HUD updates**: target diamonds, lead pip and objectives refresh at 30 Hz instead of ~10.5 Hz.
+- **Portrait combat auto-pause**: rotating to portrait freezes the sortie behind a rotate-to-landscape dialog and rotating back resumes the same mission.
+- **Touch ergonomics**: the virtual stick measures deflection from a floating thumb origin, and the throttle rail mirrors the real aircraft throttle while it is not being dragged.
+- **AI energy fight**: enemy wing-alignment cohesion is lowered and auto-trim lift is gated to low-AoA level cruise, so hard turns carry real velocity inertia.
+- **GPU and RNG hygiene**: enemy, structure and hazard rigs dispose their geometries and materials when removed, flares share one geometry/material, and camera shake plus flare sparks use a separate visual RNG so render timing cannot advance seeded simulation rolls.
+- **Replay fidelity**: playback reconstructs the KO tumble from the recorded `koTimer`.
+- **Toolchain**: Node 22 (`.nvmrc`), pinned Bun via `packageManager` and CI, `eslint-config-next` 15.5.31 matching Next 15, build-time linting enabled, unused template files and dependencies removed (`hooks/use-mobile.ts`, `lib/utils.ts`, `clsx`, `tailwind-merge`, `autoprefixer`), lockfile workspace name fixed.
+- **PWA and metadata**: landscape manifest orientation, `display_override`, language, categories, raster icon metadata and a v3 service worker cache that precaches the maskable icon.
+- **CI**: Bun install cache, Playwright browser cache, concurrency cancellation, 25-minute job timeout, pinned Bun 1.4.4, and a portable standalone server script (`scripts/start-standalone.mjs`) that also honours `E2E_BASE_URL` for running the suite against a deployed alias.
+- **Docs**: added `CONTRIBUTING.md`, issue templates, a pull request template, and marked the OVERDRIVE II plan as historical.
+
+### Fixed
+- Held mouse and gamepad missile buttons re-launched a missile every frame; missiles are now edge-triggered and mouse cannon fire is released on a window-level `mouseup` or blur.
+- Reaching the extraction gate finished the mission before the objective graph updated, so the debrief could report the extract objective as incomplete on a completed sortie.
+- `prefer-const` lint findings in `src/game/flight.ts` and `src/game/missionDirector.ts` surfaced by the matching Next 15 lint config.
+
 ## [0.3.0] - OVERDRIVE III
 
 ### Added
@@ -26,6 +52,7 @@ All notable changes to **IONSTORM: SKYFRONT** are documented in this file.
 - Display fonts are self-hosted in `app/fonts` through `next/font/local`, so the build no longer depends on fetching Google Fonts.
 - The viewport no longer blocks pinch zoom.
 
+## [0.2.0] - OVERDRIVE II
 
 ### Added
 - **Simplified aerodynamic force model (`src/game/flight.ts`)**: altitude-dependent air density, dynamic pressure, lift curve with stall separation, parasite/induced/airbrake/wave drag, per-axis rotational inertia & damping, wind/turbulence sampling, and previous-vs-current state interpolation.
