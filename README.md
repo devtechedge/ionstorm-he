@@ -52,7 +52,8 @@ A mobile-first, first-person 3D fighter-jet combat game and installable PWA buil
 
 | Action | Touch (landscape) | Keyboard / Mouse |
 | --- | --- | --- |
-| Pitch / bank roll | Left virtual stick | `W/A/S/D` or arrow keys |
+| Steer (virtual stick) | Left virtual stick | Move the mouse: cursor on the reticle is wings level, further out banks or pitches (Mouse Steering in Settings) |
+| Pitch / bank roll | Left virtual stick | `W/A/S/D` or arrow keys (ramped so taps give small corrections) |
 | Rudder yaw | Coordinated turn assist | `Z` / `X` |
 | Throttle / afterburner | Left vertical rail (`AB` detent) | `+` / `-` or `Shift` (afterburner) |
 | Airbrake | `BRK` button | `Ctrl` or `B` |

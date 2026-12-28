@@ -2,6 +2,17 @@
 
 All notable changes to **IONSTORM: SKYFRONT** are documented in this file.
 
+## [0.5.1] - Control refinement
+
+### Added
+- **Mouse virtual-stick steering (on by default)**: the pointer's offset from the screen centre steers the jet while flying (cursor on the reticle is wings level, further out banks or pitches); toggle it under Flight Assists in Settings. Keyboard and gamepad still work and add on top.
+- **Settings toggle for mouse steering** and a refreshed title hint line.
+
+### Changed
+- **Keyboard flight inputs ramp**: digital keys now build deflection over about 0.2 s and recentre in about 0.1 s, so a short tap gives a small bank or pitch correction instead of a full-rate lurch.
+- **Calmer defaults**: assisted banking holds up to 72 degrees (roll gain 3.8, max roll rate 2.9 rad/s), max pitch rate 1.45 rad/s with snappier damping, coordinated-turn yaw assist trimmed from 0.88 to 0.5 and the G limit from 16 to 13.5, so holding a bank alone no longer swings the nose around and small corrections stay small.
+- **One repository for the game**: `devtechedge/ionstorm-air-combat` is archived with a README banner and description pointing at `devtechedge/ionstorm-he`, the single active repository and live build.
+
 ## [0.5.0] - OVERDRIVE V
 
 ### Added
