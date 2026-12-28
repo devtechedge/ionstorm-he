@@ -125,6 +125,28 @@ export interface EngineCallbacks {
   onMuteToggle: () => void;
 }
 
+/**
+ * Releases GPU buffers held by a detached rig: geometries and materials owned by the rig
+ * are disposed (textures referenced by materials are shared and left untouched).
+ */
+function disposeObject3DResources(root: THREE.Object3D): void {
+  const geometries = new Set<THREE.BufferGeometry>();
+  const materials = new Set<THREE.Material>();
+  root.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (mesh.geometry) geometries.add(mesh.geometry);
+    if (mesh.material) {
+      if (Array.isArray(mesh.material)) {
+        mesh.material.forEach((m) => materials.add(m));
+      } else {
+        materials.add(mesh.material);
+      }
+    }
+  });
+  geometries.forEach((g) => g.dispose());
+  materials.forEach((m) => m.dispose());
+}
+
 function detectSoftwareGl(): boolean {
   try {
     const probe = document.createElement('canvas');
@@ -171,6 +193,8 @@ export class IonstormEngine {
   private missileGeo = new THREE.CylinderGeometry(0.45, 0.55, 5.2, 6).rotateX(Math.PI / 2);
   private missileFriendlyMat = new THREE.MeshBasicMaterial({ color: 0x22d3ee });
   private missileEnemyMat = new THREE.MeshBasicMaterial({ color: 0xf43f5e });
+  private flareGeo = new THREE.SphereGeometry(2.4, 8, 8);
+  private flareMat = new THREE.MeshBasicMaterial({ color: 0xffd166 });
 
   private enemyRigs = new Map<string, EnemyMeshRig>();
   private replayEnemyRigs = new Map<string, EnemyMeshRig>();
@@ -212,6 +236,8 @@ export class IonstormEngine {
   private profile: PilotProfile;
   private activeMission: MissionDef = MISSIONS[0];
   private rng = createSeededRng(104729);
+  // Visual-only RNG (shake, flare sparks) so render-frame timing never advances simulation rolls
+  private visualRng = createSeededRng(7919);
   private aircraft: AircraftState = createInitialAircraftState();
   private weapons: WeaponState = createInitialWeaponState();
   private vitals: VitalState = {
@@ -601,7 +627,10 @@ export class IonstormEngine {
   }
 
   private clearReplayMeshes(): void {
-    this.replayEnemyRigs.forEach((rig) => this.replayEnemyGroup.remove(rig.root));
+    this.replayEnemyRigs.forEach((rig) => {
+      this.replayEnemyGroup.remove(rig.root);
+      disposeObject3DResources(rig.root);
+    });
     this.replayEnemyRigs.clear();
     this.replayMissileMeshes.forEach((m) => this.replayMissileGroup.remove(m));
     this.replayMissileMeshes.clear();
@@ -614,14 +643,26 @@ export class IonstormEngine {
       this.envBuilt = null;
     }
     this.clearReplayMeshes();
-    this.enemyRigs.forEach((rig) => this.enemyGroup.remove(rig.root));
+    this.enemyRigs.forEach((rig) => {
+      this.enemyGroup.remove(rig.root);
+      disposeObject3DResources(rig.root);
+    });
     this.enemyRigs.clear();
     this.enemyComponentIds.clear();
-    this.structureMeshes.forEach((m) => this.structureGroup.remove(m));
+    this.structureMeshes.forEach((m) => {
+      this.structureGroup.remove(m);
+      disposeObject3DResources(m);
+    });
     this.structureMeshes.clear();
-    this.hazardMeshes.forEach((m) => this.structureGroup.remove(m));
+    this.hazardMeshes.forEach((m) => {
+      this.structureGroup.remove(m);
+      disposeObject3DResources(m);
+    });
     this.hazardMeshes.clear();
-    this.telegraphBeams.forEach((b) => this.structureGroup.remove(b));
+    this.telegraphBeams.forEach((b) => {
+      this.structureGroup.remove(b);
+      disposeObject3DResources(b);
+    });
     this.telegraphBeams.clear();
     this.missileMeshes.forEach((m) => this.missileGroup.remove(m));
     this.missileMeshes.clear();
@@ -1012,10 +1053,7 @@ export class IonstormEngine {
     slot.maxLife = WEAPON_SPECS.flare.maxLife;
     slot.heatSignature = 1;
 
-    const mesh = new THREE.Mesh(
-      new THREE.SphereGeometry(2.4, 8, 8),
-      new THREE.MeshBasicMaterial({ color: 0xffd166 })
-    );
+    const mesh = new THREE.Mesh(this.flareGeo, this.flareMat);
     mesh.position.set(pos.x, pos.y, pos.z);
     this.flareGroup.add(mesh);
     this.flareMeshes.set(slot.id, mesh);
@@ -1524,6 +1562,7 @@ export class IonstormEngine {
         const rig = this.enemyRigs.get(e.id);
         if (rig) {
           this.enemyGroup.remove(rig.root);
+          disposeObject3DResources(rig.root);
           this.enemyRigs.delete(e.id);
         }
         this.enemies.splice(i, 1);
@@ -2298,7 +2337,7 @@ export class IonstormEngine {
         mesh.position.set(f.position.x, f.position.y, f.position.z);
         mesh.scale.setScalar(1 + Math.sin(this.simTime * 28 + f.id) * 0.25);
       }
-      if (this.rng() < 0.45) {
+      if (this.visualRng() < 0.45) {
         this.spawnBurst(f.position, 1, 0xfef3c7, 22, 0.95);
       }
     }
@@ -2484,8 +2523,8 @@ export class IonstormEngine {
 
     // Apply decaying trauma camera shake
     if (shakeAmt > 0.002) {
-      this.camera.position.x += (Math.random() - 0.5) * shakeAmt * 2.1;
-      this.camera.position.y += (Math.random() - 0.5) * shakeAmt * 2.1;
+      this.camera.position.x += (this.visualRng() - 0.5) * shakeAmt * 2.1;
+      this.camera.position.y += (this.visualRng() - 0.5) * shakeAmt * 2.1;
     }
 
     // Dynamic FOV sensation on afterburner
@@ -2974,6 +3013,8 @@ export class IonstormEngine {
     this.missileGeo.dispose();
     this.missileFriendlyMat.dispose();
     this.missileEnemyMat.dispose();
+    this.flareGeo.dispose();
+    this.flareMat.dispose();
     this.input.detach();
     this.audio.dispose();
     this.textures?.dispose();
