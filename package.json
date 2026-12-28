@@ -28,6 +28,7 @@
     "typecheck": "tsc --noEmit",
     "test": "bun test src/game",
     "test:e2e": "playwright test",
+    "shots": "node scripts/capture-screenshots.mjs",
     "verify": "bun run typecheck && bun run lint && bun run test && bun run build"
   },
   "dependencies": {

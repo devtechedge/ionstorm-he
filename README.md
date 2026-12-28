@@ -93,6 +93,7 @@ bun run test       # unit tests (simulation, input, HUD)
 bun run build      # production build (also lints and type-checks)
 bun run verify     # typecheck, lint, test and build together
 bun run test:e2e   # Playwright smoke suite against the standalone build
+bun run shots      # refresh docs/screenshots from a running build (CAPTURE_BASE_URL=https://... for the live alias)
 ```
 
 Run `bunx playwright install chromium` once before the e2e suite; `bun run test:e2e` builds nothing itself, so run `bun run build` first or point `E2E_BASE_URL` at a deployed alias to test production. `bun.lock` is committed for reproducible installs. GitHub Actions runs the verification pipeline and the Playwright smoke suite on every push and pull request to `main` (`.github/workflows/ci.yml`).
