@@ -45,6 +45,10 @@ export function TouchControls({
   const brakePointerId = useRef<number | null>(null);
   const cannonPointerId = useRef<number | null>(null);
   const [throttlePct, setThrottlePct] = useState(68);
+  const [throttleDragging, setThrottleDragging] = useState(false);
+  // While the rail is not being dragged it mirrors the real aircraft throttle from the HUD,
+  // so keyboard/gamepad inputs and mission restarts can never leave a stale percentage shown.
+  const displayThrottle = throttleDragging ? throttlePct : (hud?.throttlePct ?? throttlePct);
 
   useEffect(() => {
     const update = () => {
@@ -88,9 +92,11 @@ export function TouchControls({
     if (stickPointerId.current !== null) return;
     safeSetPointerCapture(e.currentTarget, e.pointerId);
     stickPointerId.current = e.pointerId;
-    const rect = e.currentTarget.getBoundingClientRect();
-    stickOrigin.current = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
-    updateStick(e.clientX, e.clientY);
+    // Floating thumb origin: deflection is measured from where the finger lands, so the
+    // controls start neutral instead of snapping to full deflection near the pad rim.
+    stickOrigin.current = { x: e.clientX, y: e.clientY };
+    onStickChange(0, 0);
+    setKnob({ x: 0, y: 0, active: true });
   };
 
   const handleStickMove = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -126,24 +132,29 @@ export function TouchControls({
         aria-label="Throttle and afterburner"
         aria-valuemin={10}
         aria-valuemax={120}
-        aria-valuenow={throttlePct}
+        aria-valuenow={displayThrottle}
         tabIndex={-1}
         onPointerDown={(e) => {
           safeSetPointerCapture(e.currentTarget, e.pointerId);
           throttlePointerId.current = e.pointerId;
+          setThrottleDragging(true);
           updateThrottle(e.clientY);
         }}
         onPointerMove={(e) => {
           if (throttlePointerId.current === e.pointerId) updateThrottle(e.clientY);
         }}
         onPointerUp={(e) => {
-          if (throttlePointerId.current === e.pointerId) throttlePointerId.current = null;
+          if (throttlePointerId.current !== e.pointerId) return;
+          throttlePointerId.current = null;
+          setThrottleDragging(false);
         }}
         onPointerCancel={() => {
           throttlePointerId.current = null;
+          setThrottleDragging(false);
         }}
         onLostPointerCapture={() => {
           throttlePointerId.current = null;
+          setThrottleDragging(false);
         }}
         className="relative flex h-36 w-12 flex-col justify-end overflow-hidden rounded border border-cyan-300/35 bg-[#081221]/70 touch-game"
       >
@@ -157,12 +168,12 @@ export function TouchControls({
         <div
           className="w-full transition-colors"
           style={{
-            height: `${Math.min(100, (throttlePct / 120) * 100)}%`,
-            backgroundColor: throttlePct > 100 ? 'rgba(245, 165, 36, 0.72)' : 'rgba(34, 211, 238, 0.55)',
+            height: `${Math.min(100, (displayThrottle / 120) * 100)}%`,
+            backgroundColor: displayThrottle > 100 ? 'rgba(245, 165, 36, 0.72)' : 'rgba(34, 211, 238, 0.55)',
           }}
         />
         <span className="pointer-events-none absolute bottom-1 inset-x-0 text-center font-mono-hud text-[10px] font-semibold text-white hud-text-shadow">
-          {throttlePct}%
+          {displayThrottle}%
         </span>
       </div>
 
