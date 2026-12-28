@@ -53,6 +53,8 @@ import {
   sampleWeather,
 } from './missionDirector';
 import {
+  computeReplayKoTumble,
+  REPLAY_KO_TUMBLE_SEC,
   REPLAY_MAX_FRAMES,
   REPLAY_RECORD_INTERVAL_SEC,
   ReplayRecorder,
@@ -908,6 +910,19 @@ test('enemy turnClBoost couples lift and induced drag consistently within maxCL 
     hardTurnScout.speed <= levelScout.speed + 25,
     `Hard turn must not produce unphysical free speed (turn=${hardTurnScout.speed.toFixed(1)}, level=${levelScout.speed.toFixed(1)})`
   );
+});
+
+test('replay KO tumble is reconstructed from the recorded koTimer', () => {
+  assert.deepEqual(computeReplayKoTumble(0), { rollRad: 0, pitchRad: 0, sinkMeters: 0 });
+  const fresh = computeReplayKoTumble(REPLAY_KO_TUMBLE_SEC);
+  assert.ok(Math.abs(fresh.rollRad) < 1e-6, 'A freshly destroyed craft starts the tumble upright');
+  const half = computeReplayKoTumble(REPLAY_KO_TUMBLE_SEC / 2);
+  assert.ok(Math.abs(half.rollRad - 1.2) < 1e-6, `Mid-tumble roll should be half of max, got ${half.rollRad}`);
+  const nearEnd = computeReplayKoTumble(0.001);
+  assert.ok(nearEnd.rollRad > half.rollRad && nearEnd.sinkMeters > half.sinkMeters);
+  assert.ok(nearEnd.rollRad <= 2.4 + 1e-6);
+  // A timer longer than the standard KO duration never produces negative or excess tumble
+  assert.ok(Math.abs(computeReplayKoTumble(1.1).rollRad) < 1e-6);
 });
 
 test('reaching the extraction gate completes the extract objective for the debrief', () => {

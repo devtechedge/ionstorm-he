@@ -66,6 +66,26 @@ export const REPLAY_MAX_FRAMES = 450; // ~30s at 15 Hz (bounded memory)
 export const REPLAY_RECORD_INTERVAL_SEC = 1 / 15;
 export const REPLAY_MAX_EVENTS = 64;
 export const REPLAY_MAX_PROJECTILES_PER_FRAME = 28;
+export const REPLAY_KO_TUMBLE_SEC = 0.42;
+
+/**
+ * Reconstructs the KO tumble from a recorded `koTimer`: zero while the craft is alive,
+ * then rolling and sinking proportionally to how much of the KO timer has already elapsed
+ * (a freshly destroyed craft starts upright; it has rolled furthest just before removal).
+ */
+export function computeReplayKoTumble(
+  koTimer: number,
+  maxKoDuration = REPLAY_KO_TUMBLE_SEC
+): { rollRad: number; pitchRad: number; sinkMeters: number } {
+  if (koTimer <= 0) return { rollRad: 0, pitchRad: 0, sinkMeters: 0 };
+  const duration = Math.max(maxKoDuration, 0.01);
+  const progress = clamp((duration - koTimer) / duration, 0, 1);
+  return {
+    rollRad: progress * 2.4,
+    pitchRad: progress * 1.1,
+    sinkMeters: progress * 6,
+  };
+}
 
 /**
  * Memory-bounded ring-buffer combat recorder with independent reconstruction

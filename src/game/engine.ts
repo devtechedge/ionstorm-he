@@ -51,7 +51,7 @@ import {
   type PlayerJetRig,
 } from './models';
 import { computeEffectiveStats, computeMedal } from './profile';
-import { ReplayRecorder, type ReplayFrame } from './replay';
+import { computeReplayKoTumble, ReplayRecorder, type ReplayFrame } from './replay';
 import { createSeededRng } from './rng';
 import {
   createProceduralTextures,
@@ -2166,6 +2166,13 @@ export class IonstormEngine {
         rig.root.visible = true;
         rig.root.position.set(snap.pos.x, snap.pos.y, snap.pos.z);
         rig.root.quaternion.set(snap.quat.x, snap.quat.y, snap.quat.z, snap.quat.w);
+        // Replay the KO tumble from the recorded koTimer instead of ignoring it
+        const koTumble = computeReplayKoTumble(snap.koTimer);
+        if (koTumble.rollRad > 0) {
+          rig.root.rotateZ(koTumble.rollRad);
+          rig.root.rotateX(koTumble.pitchRad);
+          rig.root.position.y -= koTumble.sinkMeters;
+        }
         if (rig.spinner) rig.spinner.rotation.y += dt * (snap.archetype === 'boss_archon' ? 1.1 : 2.2);
         if (rig.shieldShell) {
           rig.shieldShell.visible = snap.shieldRatio > 0;
