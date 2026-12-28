@@ -18,31 +18,33 @@ export const GRAVITY = 9.81;
  */
 export const DEFAULT_FLIGHT_PARAMS: FlightParams = {
   mass: 11800, // kg
-  maxThrust: 192000, // N (dry mil power)
+  maxThrust: 195000, // N (dry mil power)
   afterburnerMultiplier: 1.62,
-  wingArea: 32, // m^2
-  baseDragCoeff: 0.028, // CD0 parasite drag
-  inducedDragFactor: 0.095, // k in CD = CD0 + k*CL^2
-  liftSlope: 4.35, // dCL / dAlpha (1/rad)
+  wingArea: 46, // m^2 (low wing loading keeps hard turns snappy at combat speeds)
+  // Drag is deliberately high so thrust and drag balance at playable speeds: steady level speed
+  // is about 230 m/s at 0.68 throttle, 270 m/s at full mil power and 305 m/s in afterburner.
+  baseDragCoeff: 0.105, // CD0 parasite drag
+  inducedDragFactor: 0.06, // k in CD = CD0 + k*CL^2 (hard turns bleed speed toward corner speed)
+  liftSlope: 5.2, // dCL / dAlpha (1/rad)
   zeroLiftAoARad: 0.028, // slight positive camber
-  maxCL: 1.48,
+  maxCL: 1.75,
   stallAoADeg: 19.5,
-  overspeedDragStart: 262,
-  maxSpeed: 305, // m/s (~593 kts arcade-sim envelope)
+  overspeedDragStart: 275,
+  maxSpeed: 365, // m/s (~710 kts arcade envelope; afterburner territory)
   overspeedThreshold: 268,
   stallSpeed: 64,
   cruiseSpeed: 142,
   minAltitude: 85,
   maxAltitude: 2450,
-  pitchRate: 1.92,
-  rollRate: 3.1,
-  yawRate: 0.94,
+  pitchRate: 2.05,
+  rollRate: 3.4,
+  yawRate: 1.0,
   angularDamping: 6.4,
   pitchInertia: 1.0,
   rollInertia: 0.72,
   yawInertia: 1.35,
-  maxG: 9.5,
-  minG: -3.5,
+  maxG: 16.0,
+  minG: -6.0,
   arenaRadius: 3400,
 };
 
@@ -335,6 +337,17 @@ export function stepFlightPhysics(
   let targetRollRate = -rollInput * params.rollRate * authority; // right bank -> negative Z rotation
   let targetYawRate = -yawInput * params.yawRate * authority;
 
+  // Signed bank angle: 0 = wings level, negative = right bank, +-PI = inverted.
+  const bankAngle = Math.atan2(right.y, up.y);
+  if (assists.autoLevel) {
+    // Assisted banking: the roll stick selects a bank angle (up to ~78 deg) that is held while
+    // pressed and leveled smoothly when released, always by the shortest arc (the old auto-level
+    // added roll in the wrong direction and stalled inverted past the knife edge).
+    const targetBank = -rollInput * 1.36;
+    const maxRollRate = params.rollRate * authority * 1.3;
+    targetRollRate = clamp((targetBank - bankAngle) * 5.2, -maxRollRate, maxRollRate);
+  }
+
   // Coordinated turn: banking gracefully induces yaw around world Y axis
   let worldTurnRate = 0;
   if (assists.coordinatedTurn) {
@@ -343,17 +356,19 @@ export function stepFlightPhysics(
     worldTurnRate = -bankSin * 0.88 * (0.55 + 0.45 * speedTerm);
   }
 
-  // Gentle auto-level when player releases roll stick
-  if (assists.autoLevel && Math.abs(rollInput) < 0.05 && up.y > 0.15) {
-    targetRollRate += right.y * 1.15;
-  }
-
-  // Stall protection gently reduces excessive nose-up pull at critical energy
-  if (assists.stallProtect && (airspeedBefore < params.stallSpeed + 14 || state.aoaDeg > params.stallAoADeg - 2)) {
-    if (forward.y > 0.18 && pitchInput > 0) {
-      targetPitchRate *= 0.35;
+  // Fly-by-wire angle-of-attack limiter (stall protection assist): soften the pitch command as
+  // the wing approaches its critical AoA so a full pull holds CL near CLmax instead of rotating
+  // the nose into deep stall, where lift collapses and hard pulls feel mushy.
+  if (assists.stallProtect && pitchInput !== 0) {
+    const aoaMargin = params.stallAoADeg - 3.0; // degrees
+    const toward = pitchInput > 0 ? state.aoaDeg : -state.aoaDeg; // AoA in the commanded direction
+    const allowance = clamp((aoaMargin - toward) / 6.5, 0, 1);
+    if (toward > aoaMargin - 6.5) {
+      const dir = Math.sign(pitchInput);
+      const overshoot = toward > aoaMargin ? clamp((toward - aoaMargin) * 0.35, 0, 1.4) : 0;
+      targetPitchRate = dir * Math.abs(targetPitchRate) * allowance - dir * overshoot;
     }
-    if (airspeedBefore < params.stallSpeed) {
+    if (airspeedBefore < params.stallSpeed && pitchInput > 0 && forward.y > 0.1) {
       targetPitchRate -= clamp(forward.y * 1.3 + 0.18, 0.12, 0.72);
     }
   }

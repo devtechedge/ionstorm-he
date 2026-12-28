@@ -162,12 +162,84 @@ test('drag coefficient models parasite, induced, airbrake, and wave drag', () =>
 test('flight model accelerates under afterburner and respects maxSpeed', () => {
   let state = createInitialAircraftState(600, 140);
   const startSpeed = state.airspeed;
-  for (let i = 0; i < 360; i++) {
+  for (let i = 0; i < 120; i++) {
+    state = stepFlightPhysics(state, { ...neutralInput, throttle: 1.0 }, defaultAssists, DEFAULT_FLIGHT_PARAMS, 1 / 60);
+  }
+  assert.ok(state.overspeed === false, 'Military power should settle below the afterburner overspeed band');
+  const milSpeed = state.airspeed;
+  for (let i = 0; i < 900; i++) {
     state = stepFlightPhysics(state, { ...neutralInput, throttle: 1.2, afterburner: true }, defaultAssists, DEFAULT_FLIGHT_PARAMS, 1 / 60);
   }
   assert.ok(state.airspeed > startSpeed + 50, 'Afterburner should increase airspeed noticeably');
+  assert.ok(state.airspeed > milSpeed + 15, 'Afterburner must be meaningfully faster than military power');
   assert.ok(state.airspeed <= DEFAULT_FLIGHT_PARAMS.maxSpeed + 0.01, 'Airspeed must stay capped at maxSpeed');
   assert.equal(state.overspeed, true, 'High speed should trigger overspeed flag');
+});
+
+test('throttle commands distinct steady level speeds', () => {
+  const settle = (throttle: number, afterburner = false) => {
+    let s = createInitialAircraftState(580, 200);
+    for (let i = 0; i < 60 * 26; i++) {
+      s = stepFlightPhysics(s, { ...neutralInput, throttle, afterburner }, defaultAssists, DEFAULT_FLIGHT_PARAMS, 1 / 60);
+    }
+    return s.airspeed;
+  };
+  const low = settle(0.45);
+  const cruise = settle(0.68);
+  const mil = settle(1.0);
+  const ab = settle(1.2, true);
+  assert.ok(low < cruise - 25, `0.45 throttle (${low.toFixed(0)}) should be clearly slower than 0.68 (${cruise.toFixed(0)})`);
+  assert.ok(cruise < mil - 25, `0.68 throttle (${cruise.toFixed(0)}) should be clearly slower than mil power (${mil.toFixed(0)})`);
+  assert.ok(mil < ab - 15, `Afterburner (${ab.toFixed(0)}) should top military power (${mil.toFixed(0)})`);
+  assert.ok(cruise > 190 && cruise < 250, `Default 0.68 throttle should cruise near 220 m/s, got ${cruise.toFixed(0)}`);
+});
+
+test('assisted banking holds a bank angle and auto-levels back to wings level', () => {
+  // Hold the roll stick: bank settles near 78 deg instead of rolling past the knife edge
+  let banked = createInitialAircraftState(580, 220);
+  for (let i = 0; i < 90; i++) {
+    banked = stepFlightPhysics(banked, { ...neutralInput, throttle: 1.0, roll: 1 }, defaultAssists, DEFAULT_FLIGHT_PARAMS, 1 / 60);
+  }
+  assert.ok(Math.abs(banked.rollDeg) > 65 && Math.abs(banked.rollDeg) < 90, `Assisted bank should hold ~78 deg, got ${banked.rollDeg.toFixed(1)}`);
+  // Heading must swing right (flight path turns with the bank)
+  assert.ok(banked.headingDeg > 300 || banked.headingDeg < 5, `Holding right bank should turn right, heading=${banked.headingDeg.toFixed(0)}`);
+
+  // Release the stick: auto-level returns to wings level instead of rolling inverted
+  for (let i = 0; i < 150; i++) {
+    banked = stepFlightPhysics(banked, { ...neutralInput, throttle: 1.0 }, defaultAssists, DEFAULT_FLIGHT_PARAMS, 1 / 60);
+  }
+  assert.ok(Math.abs(banked.rollDeg) < 8, `Auto-level should recover to wings level, got ${banked.rollDeg.toFixed(1)}`);
+
+  // From an inverted attitude auto-level must still recover (old formula rolled away and stuck)
+  let inverted = createInitialAircraftState(580, 220);
+  // Roll to inverted with raw rate (auto-level disabled), then enable it
+  for (let i = 0; i < 120; i++) {
+    inverted = stepFlightPhysics(inverted, { ...neutralInput, throttle: 1.0, roll: 1 }, { ...defaultAssists, autoLevel: false }, DEFAULT_FLIGHT_PARAMS, 1 / 60);
+  }
+  assert.ok(inverted.rollDeg < -120 || inverted.rollDeg > 120, `Expected inverted attitude after a long roll, got ${inverted.rollDeg.toFixed(0)}`);
+  for (let i = 0; i < 240; i++) {
+    inverted = stepFlightPhysics(inverted, { ...neutralInput, throttle: 1.0 }, defaultAssists, DEFAULT_FLIGHT_PARAMS, 1 / 60);
+  }
+  assert.ok(Math.abs(inverted.rollDeg) < 15, `Auto-level should recover from inverted, got ${inverted.rollDeg.toFixed(1)}`);
+});
+
+test('banked pull turns hard inside the G limit instead of dumping lift in deep stall', () => {
+  let s = createInitialAircraftState(580, 220);
+  for (let i = 0; i < 21; i++) {
+    s = stepFlightPhysics(s, { ...neutralInput, throttle: 1.0, roll: 1 }, defaultAssists, DEFAULT_FLIGHT_PARAMS, 1 / 60);
+  }
+  const startHdg = s.headingDeg;
+  let maxG = 0;
+  for (let i = 0; i < 120; i++) {
+    s = stepFlightPhysics(s, { ...neutralInput, throttle: 1.0, roll: 1, pitch: 1 }, defaultAssists, DEFAULT_FLIGHT_PARAMS, 1 / 60);
+    maxG = Math.max(maxG, s.gLoad);
+  }
+  const wrap = (d: number) => ((d + 540) % 360) - 180;
+  const turned = Math.abs(wrap(s.headingDeg - startHdg));
+  assert.ok(turned > 55, `A 2 s banked pull should turn more than 55 deg, got ${turned.toFixed(0)}`);
+  assert.ok(maxG > 10, `Banked pull should load up the wing, maxG=${maxG.toFixed(1)}`);
+  assert.ok(maxG <= DEFAULT_FLIGHT_PARAMS.maxG + 0.6, `G load must stay inside the airframe limit, got ${maxG.toFixed(1)}`);
+  assert.ok(Math.abs(s.aoaDeg) < DEFAULT_FLIGHT_PARAMS.stallAoADeg, `AoA limiter should keep AoA below stall, got ${s.aoaDeg.toFixed(1)}`);
 });
 
 test('flight model detects stall under heavy airbrake at low throttle and recovers under power', () => {
