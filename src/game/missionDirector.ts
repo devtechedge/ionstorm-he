@@ -100,6 +100,23 @@ export function computeFormationOffset(
   };
 }
 
+export const KILL_CHAIN_WINDOW_SEC = 4.0;
+export const KILL_CHAIN_STEP = 0.5;
+export const KILL_CHAIN_MAX_MULT = 3.0;
+
+/**
+ * Arcade kill chain: each additional kill inside the chain window adds +50% score,
+ * capped at x3. `chainIndex` is the 1-based position of the kill in the current chain.
+ */
+export function computeKillChain(
+  baseScore: number,
+  chainIndex: number
+): { multiplier: number; bonus: number; total: number } {
+  const multiplier = Math.min(KILL_CHAIN_MAX_MULT, 1 + Math.max(0, chainIndex - 1) * KILL_CHAIN_STEP);
+  const total = Math.round(baseScore * multiplier);
+  return { multiplier, bonus: total - baseScore, total };
+}
+
 /**
  * Updates objective completion, failure, and dependency unlocking deterministically.
  */

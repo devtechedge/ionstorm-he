@@ -33,10 +33,12 @@ import { computeScreenAnchor } from './hud';
 import { FlightInputHub } from './input';
 import {
   computeFormationOffset,
+  computeKillChain,
   computeMissionScoreBonus,
   createDirectorState,
   evaluateMissionWaves,
   evaluateObjectiveGraph,
+  KILL_CHAIN_WINDOW_SEC,
   sampleWeather,
   type DirectorState,
 } from './missionDirector';
@@ -113,6 +115,24 @@ interface ParticleSlot {
   maxLife: number;
   scale: number;
   color: THREE.Color;
+}
+
+interface HudPopup {
+  id: number;
+  text: string;
+  x: number;
+  y: number;
+  ttl: number;
+  maxTtl: number;
+  tone: 'score' | 'shield' | 'info';
+}
+
+interface ShockwaveSlot {
+  mesh: THREE.Mesh;
+  material: THREE.MeshBasicMaterial;
+  life: number;
+  maxLife: number;
+  maxRadius: number;
 }
 
 export interface EngineCallbacks {
@@ -195,6 +215,9 @@ export class IonstormEngine {
   private missileEnemyMat = new THREE.MeshBasicMaterial({ color: 0xf43f5e });
   private flareGeo = new THREE.SphereGeometry(2.4, 8, 8);
   private flareMat = new THREE.MeshBasicMaterial({ color: 0xffd166 });
+  private shockwaveGeo = new THREE.RingGeometry(0.78, 1, 40);
+  private shockwaves: ShockwaveSlot[] = [];
+  private shockwaveGroup = new THREE.Group();
 
   private enemyRigs = new Map<string, EnemyMeshRig>();
   private replayEnemyRigs = new Map<string, EnemyMeshRig>();
@@ -278,6 +301,10 @@ export class IonstormEngine {
   private wrongDirWarnCooldown = 0;
   private score = 0;
   private kills = 0;
+  private killChain = 0;
+  private killChainTimer = 0;
+  private popups: HudPopup[] = [];
+  private nextPopupId = 1;
   private missileKills = 0;
   private evasionScore = 0;
   private shotsFired = 0;
@@ -513,9 +540,10 @@ export class IonstormEngine {
       // Dynamic groups
       this.scene.add(this.enemyGroup);
       this.scene.add(this.structureGroup);
-      this.scene.add(this.lightningGroup);
-      this.scene.add(this.missileGroup);
-      this.scene.add(this.flareGroup);
+    this.scene.add(this.lightningGroup);
+    this.scene.add(this.shockwaveGroup);
+    this.scene.add(this.missileGroup);
+    this.scene.add(this.flareGroup);
       this.replayEnemyGroup.visible = false;
       this.replayMissileGroup.visible = false;
       this.scene.add(this.replayEnemyGroup);
@@ -626,6 +654,46 @@ export class IonstormEngine {
     this.loadMissionWorld(mission, true);
   }
 
+  private clearShockwaves(): void {
+    for (const sw of this.shockwaves) {
+      this.shockwaveGroup.remove(sw.mesh);
+      sw.material.dispose();
+    }
+    this.shockwaves = [];
+  }
+
+  private spawnShockwave(pos: Vec3, colorHex: number, maxRadius: number, duration = 0.45): void {
+    const material = new THREE.MeshBasicMaterial({
+      color: colorHex,
+      transparent: true,
+      opacity: 0.85,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    const mesh = new THREE.Mesh(this.shockwaveGeo, material);
+    mesh.position.set(pos.x, pos.y, pos.z);
+    mesh.scale.setScalar(1);
+    // Face the camera so the ring always reads as a shockwave, whatever the view angle
+    mesh.quaternion.copy(this.camera.quaternion);
+    this.shockwaveGroup.add(mesh);
+    this.shockwaves.push({ mesh, material, life: duration, maxLife: duration, maxRadius });
+    if (this.shockwaves.length > 10) {
+      const oldest = this.shockwaves.shift()!;
+      this.shockwaveGroup.remove(oldest.mesh);
+      oldest.material.dispose();
+    }
+  }
+
+  private spawnPopup(pos: Vec3, text: string, tone: HudPopup['tone'] = 'score'): void {
+    this._vec3.set(pos.x, pos.y, pos.z).project(this.camera);
+    const inFront = this._vec3.z >= -1 && this._vec3.z <= 1;
+    const x = inFront ? clamp((this._vec3.x + 1) * 0.5, 0.12, 0.88) : 0.5;
+    const y = inFront ? clamp((1 - this._vec3.y) * 0.5, 0.2, 0.78) : 0.42;
+    this.popups.push({ id: this.nextPopupId++, text, x, y, ttl: 1.15, maxTtl: 1.15, tone });
+    if (this.popups.length > 8) this.popups.shift();
+  }
+
   private clearReplayMeshes(): void {
     this.replayEnemyRigs.forEach((rig) => {
       this.replayEnemyGroup.remove(rig.root);
@@ -720,6 +788,10 @@ export class IonstormEngine {
     this.wrongDirWarnCooldown = 0;
     this.score = 0;
     this.kills = 0;
+    this.killChain = 0;
+    this.killChainTimer = 0;
+    this.popups = [];
+    this.clearShockwaves();
     this.missileKills = 0;
     this.evasionScore = 0;
     this.shotsFired = 0;
@@ -1163,6 +1235,17 @@ export class IonstormEngine {
     if (this.killBannerTimer > 0) {
       this.killBannerTimer -= dt;
       if (this.killBannerTimer <= 0) this.killBanner = null;
+    }
+    if (this.killChainTimer > 0) {
+      this.killChainTimer -= dt;
+      if (this.killChainTimer <= 0) {
+        this.killChainTimer = 0;
+        this.killChain = 0;
+      }
+    }
+    for (let i = this.popups.length - 1; i >= 0; i--) {
+      this.popups[i].ttl -= dt;
+      if (this.popups[i].ttl <= 0) this.popups.splice(i, 1);
     }
     if (this.radioTimer > 0) {
       this.radioTimer -= dt;
@@ -1927,6 +2010,8 @@ export class IonstormEngine {
       if (comp.hp <= 0) {
         comp.destroyed = true;
         this.score += 450;
+        this.spawnPopup(worldComp, `${comp.label.split(' ')[0].toUpperCase()} DOWN +450`, 'info');
+        this.spawnShockwave(worldComp, 0xf43f5e, 46, 0.4);
         this.radioMessage =
           comp.effect === 'shield_regen'
             ? `${comp.label} destroyed - shield regen crippled!`
@@ -1943,6 +2028,7 @@ export class IonstormEngine {
       }
     }
 
+    const shieldBefore = e.shield;
     const res = applyDirectionalDamage(
       {
         hp: e.hp,
@@ -1958,6 +2044,10 @@ export class IonstormEngine {
     e.hp = Math.max(0, e.hp - res.hpDamage);
     e.shield = Math.max(0, e.shield - res.shieldDamage);
     e.hitFlash = 0.08;
+    if (shieldBefore > 0 && e.shield <= 0) {
+      this.spawnPopup(hitPos, 'SHIELD DOWN', 'shield');
+      this.spawnBurst(hitPos, 12, 0xe879f9, 120, 1.9);
+    }
 
     this.spawnBurst(
       hitPos,
@@ -1983,15 +2073,25 @@ export class IonstormEngine {
       e.koTimer = isBoss ? 1.1 : 0.42;
       this.kills++;
       if (fromMissile && fromPlayer) this.missileKills++;
-      this.score += e.scoreValue;
-      this.killBanner = `${e.callsign} DOWN +${e.scoreValue}`;
+      // Kill chain: every kill inside the 4 s window raises the score multiplier up to x3
+      const chainIndex = this.killChainTimer > 0 ? this.killChain + 1 : 1;
+      this.killChain = chainIndex;
+      this.killChainTimer = KILL_CHAIN_WINDOW_SEC;
+      const chain = computeKillChain(e.scoreValue, chainIndex);
+      this.score += chain.total;
+      this.killBanner =
+        chain.multiplier > 1
+          ? `${e.callsign} DOWN +${chain.total} · CHAIN x${Number(chain.multiplier.toFixed(1))}`
+          : `${e.callsign} DOWN +${chain.total}`;
       this.killBannerTimer = 2.6;
+      this.spawnPopup(e.position, `+${chain.total}`, 'score');
       this.hitstopTimer = isBoss ? 0.08 : 0.04;
       this.shakeTrauma = Math.min(1, this.shakeTrauma + (isBoss ? 0.85 : 0.3));
-      // Layered explosion: hot white/amber core + dark smoke/debris ring
+      // Layered explosion: hot white/amber core + dark smoke/debris ring + expanding shockwave
       this.spawnBurst(e.position, isBoss ? 24 : 12, 0xfef3c7, isBoss ? 240 : 170, isBoss ? 5.8 : 3.2);
       this.spawnBurst(e.position, isBoss ? 30 : 16, 0xf5a524, isBoss ? 210 : 160, isBoss ? 4.8 : 2.6);
       this.spawnBurst(e.position, isBoss ? 18 : 9, 0x334155, isBoss ? 115 : 88, isBoss ? 4.4 : 2.4);
+      this.spawnShockwave(e.position, isBoss ? 0xfbbf24 : 0xfdba74, isBoss ? 210 : 78, isBoss ? 0.65 : 0.4);
       this.audio.playExplosion(isBoss || e.archetype === 'guardian');
       this.triggerHaptic(isBoss ? [60, 40, 120] : 50);
       this.replay.recordEvent(this.elapsedMissionSec, 'kill', `${e.callsign} KO`);
@@ -2392,6 +2492,21 @@ export class IonstormEngine {
         this.lightningGroup.remove(b.line);
         b.line.geometry.dispose();
         this.lightningBolts.splice(i, 1);
+      }
+    }
+
+    // Expanding shockwave rings on kills, component breaks and boss phase shifts
+    for (let i = this.shockwaves.length - 1; i >= 0; i--) {
+      const sw = this.shockwaves[i];
+      sw.life -= dt;
+      const t = 1 - Math.max(0, sw.life) / sw.maxLife;
+      sw.mesh.scale.setScalar(2 + sw.maxRadius * (1 - (1 - t) * (1 - t)));
+      sw.mesh.quaternion.copy(this.camera.quaternion);
+      sw.material.opacity = (1 - t) * (1 - t) * 0.85;
+      if (sw.life <= 0) {
+        this.shockwaveGroup.remove(sw.mesh);
+        sw.material.dispose();
+        this.shockwaves.splice(i, 1);
       }
     }
 
@@ -2838,6 +2953,9 @@ export class IonstormEngine {
       damageFlash: clamp(this.vitals.damageFlashTimer / 0.28, 0, 1),
       score: Math.round(this.score),
       kills: this.kills,
+      killChain: this.killChain,
+      killChainTimer: Number(this.killChainTimer.toFixed(2)),
+      popups: this.popups.map((p) => ({ ...p })),
       elapsedSec: Math.round(this.elapsedMissionSec),
       waveIndex: this.director.firedWaves.size,
       totalWaves: this.activeMission.waves.length,
@@ -3033,6 +3151,8 @@ export class IonstormEngine {
     this.missileEnemyMat.dispose();
     this.flareGeo.dispose();
     this.flareMat.dispose();
+    this.clearShockwaves();
+    this.shockwaveGeo.dispose();
     this.input.detach();
     this.audio.dispose();
     this.textures?.dispose();

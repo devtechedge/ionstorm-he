@@ -46,8 +46,10 @@ import {
 } from './ai';
 import {
   computeFormationOffset,
+  computeKillChain,
   computeMissionScoreBonus,
   createDirectorState,
+  KILL_CHAIN_WINDOW_SEC,
   evaluateMissionWaves,
   evaluateObjectiveGraph,
   sampleWeather,
@@ -683,17 +685,18 @@ test('ReplayRecorder bounds frame memory, trims old events, and interpolates pos
 // 7. Campaign Seeds & Profile Migration
 // ---------------------------------------------------------------------------
 
-test('campaign defines four complete seeded operations and valid medal thresholds', () => {
-  assert.equal(MISSIONS.length, 4);
+test('campaign defines five complete seeded operations and valid medal thresholds', () => {
+  assert.equal(MISSIONS.length, 5);
   const ids = MISSIONS.map((m) => m.id);
-  assert.deepEqual(ids, ['redline', 'cloudbreak', 'ion_divide', 'black_zenith']);
+  assert.deepEqual(ids, ['redline', 'cloudbreak', 'ion_divide', 'black_zenith', 'gauntlet']);
   const rngA = createSeededRng(104729);
   const rngB = createSeededRng(104729);
   assert.equal(rngA(), rngB(), 'Seeded RNG must be reproducible');
-  assert.equal(computeMedal(true, 2650, MISSIONS[0].medalThresholds), 'gold');
-  assert.equal(computeMedal(true, 1700, MISSIONS[0].medalThresholds), 'silver');
-  assert.equal(computeMedal(true, 600, MISSIONS[0].medalThresholds), 'bronze');
-  assert.equal(computeMedal(false, 5000, MISSIONS[0].medalThresholds), 'none');
+  const redlineT = MISSIONS[0].medalThresholds;
+  assert.equal(computeMedal(true, redlineT.goldScore + 50, redlineT), 'gold');
+  assert.equal(computeMedal(true, redlineT.silverScore + 50, redlineT), 'silver');
+  assert.equal(computeMedal(true, 100, redlineT), 'bronze');
+  assert.equal(computeMedal(false, redlineT.goldScore + 5000, redlineT), 'none');
 });
 
 test('profile save migration handles legacy v1, replay->orbit camera rename, and corrupt inputs', () => {
@@ -852,7 +855,49 @@ test('faithful combat replay records and interpolates missiles, projectiles, des
   assert.equal(rec.getUiState().events.length, 3);
 });
 
-test('all four campaign missions enforce objective graphs, bossSpawned safety, and failure states', () => {
+test('every operation can reach its kill targets and wave triggers from its own waves', () => {
+  for (const mission of MISSIONS) {
+    let hostileTotal = 0;
+    let spawnedSoFar = 0;
+    for (const wave of mission.waves) {
+      if (wave.trigger === 'kills') {
+        assert.ok(
+          wave.triggerValue <= spawnedSoFar,
+          `${mission.id}/${wave.id}: kill trigger ${wave.triggerValue} exceeds the ${spawnedSoFar} hostiles spawned by earlier waves`
+        );
+      }
+      const hostiles = wave.enemies.filter((g) => !g.isFriendly).reduce((sum, g) => sum + g.count, 0);
+      hostileTotal += hostiles;
+      spawnedSoFar += hostiles;
+    }
+    for (const obj of mission.objectives) {
+      if (obj.kind === 'destroy_count') {
+        assert.ok(
+          obj.targetValue <= hostileTotal,
+          `${mission.id}/${obj.id}: target ${obj.targetValue} exceeds the ${hostileTotal} hostiles the mission spawns`
+        );
+      }
+    }
+    if (mission.id === 'gauntlet') {
+      const primary = mission.objectives.find((o) => !o.optional && o.kind === 'destroy_count');
+      assert.equal(primary?.targetValue, hostileTotal, 'Gauntlet clears exactly when the last hostile dies');
+      assert.equal(mission.waves.length, 12, 'Gauntlet is a twelve-wave assault');
+      assert.equal(hostileTotal, 43);
+    }
+    assert.ok(mission.waves.length >= 3, `${mission.id} needs at least three waves`);
+  }
+});
+
+test('kill chain multiplies score by +50% per link up to x3', () => {
+  assert.deepEqual(computeKillChain(200, 1), { multiplier: 1, bonus: 0, total: 200 });
+  assert.deepEqual(computeKillChain(200, 2), { multiplier: 1.5, bonus: 100, total: 300 });
+  assert.deepEqual(computeKillChain(200, 3), { multiplier: 2, bonus: 200, total: 400 });
+  assert.deepEqual(computeKillChain(200, 5), { multiplier: 3, bonus: 400, total: 600 });
+  assert.deepEqual(computeKillChain(200, 9), { multiplier: 3, bonus: 400, total: 600 });
+  assert.equal(KILL_CHAIN_WINDOW_SEC, 4);
+});
+
+test('all five campaign operations enforce objective graphs, bossSpawned safety, and failure states', () => {
   // Mission 1: Redline (gates + kills + extraction dependency)
   const m1 = getMissionById('redline');
   const o1: MissionRuntimeObjective[] = m1.objectives.map((o) => ({

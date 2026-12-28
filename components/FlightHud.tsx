@@ -56,6 +56,15 @@ export function FlightHud({
         />
       )}
 
+      {/* Afterburner edge glow: a cheap, readable sense of speed */}
+      {hud.afterburner && (
+        <div
+          aria-hidden="true"
+          className="fixed inset-0"
+          style={{ boxShadow: 'inset 0 0 130px 26px rgba(56, 189, 248, 0.18)' }}
+        />
+      )}
+
       {/* World-projected target diamonds, active relay ring, and ballistic lead pip */}
       {hud.projections.map((p) => {
         const isRing = p.archetype === 'relay_ring' || p.archetype === 'extraction_gate';
@@ -145,6 +154,27 @@ export function FlightHud({
         );
       })}
 
+      {/* Floating combat text: score popups, shield breaks, component kills */}
+      {hud.popups.map((p) => {
+        const k = Math.max(0, Math.min(1, p.ttl / p.maxTtl));
+        return (
+          <div
+            key={p.id}
+            data-testid="hud-popup"
+            style={{
+              left: `${p.x * 100}%`,
+              top: `calc(${p.y * 100}% - ${(1 - k) * 36}px)`,
+              opacity: Math.min(1, k * 1.5),
+            }}
+            className={`pointer-events-none fixed -translate-x-1/2 -translate-y-1/2 whitespace-nowrap font-display text-sm font-bold tracking-wider hud-text-shadow ${
+              p.tone === 'shield' ? 'text-cyan-200' : p.tone === 'info' ? 'text-amber-200' : 'text-amber-300'
+            }`}
+          >
+            {p.text}
+          </div>
+        );
+      })}
+
       {/* Center boresight crosshair + lock ring + hit marker */}
       <div className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2" aria-hidden="true">
         <svg width="88" height="88" viewBox="0 0 96 96" className="opacity-90">
@@ -208,10 +238,23 @@ export function FlightHud({
 
       {/* Top-Left: Mission Objectives, Score & Compact Mobile Radar + Vitals */}
       <div className="fixed left-0 top-0 max-w-[270px] safe-pad">
-        <div className="font-mono-hud text-xs font-semibold text-cyan-200 hud-text-shadow">
+        <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 font-mono-hud text-xs font-semibold text-cyan-200 hud-text-shadow">
           <span>{hud.missionTitle}</span>
-          <span className="mx-1.5 text-slate-400">·</span>
+          <span className="text-slate-400">·</span>
           <span className="text-amber-300" data-testid="hud-score">{hud.score}</span>
+          {hud.totalWaves > 1 && (
+            <span className="text-cyan-300/90" data-testid="hud-wave">
+              WAVE {Math.max(1, Math.min(hud.waveIndex, hud.totalWaves))}/{hud.totalWaves}
+            </span>
+          )}
+          {hud.killChain >= 2 && hud.killChainTimer > 0 && (
+            <span
+              data-testid="hud-chain"
+              className="rounded border border-amber-400/70 bg-amber-500/15 px-1 font-bold text-amber-200"
+            >
+              CHAIN x{Math.min(3, 1 + (hud.killChain - 1) * 0.5)} · {hud.killChainTimer.toFixed(1)}s
+            </span>
+          )}
         </div>
         <div className="mt-0.5 space-y-0.5 text-[11px] leading-snug text-slate-100 hud-text-shadow">
           {hud.objectives
@@ -328,6 +371,11 @@ export function FlightHud({
         {hud.stalling && (
           <div className="rounded border border-amber-400/80 bg-amber-950/80 px-3 py-0.5 font-display text-xs font-bold tracking-wider text-amber-200">
             STALL WARNING
+          </div>
+        )}
+        {hud.overspeed && !hud.stalling && (
+          <div className="rounded border border-sky-300/70 bg-sky-950/70 px-3 py-0.5 font-mono-hud text-[10px] font-bold tracking-wider text-sky-200">
+            AFTERBURNER · HIGH SPEED
           </div>
         )}
         {hud.inStormHazard && (

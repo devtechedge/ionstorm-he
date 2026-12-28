@@ -9,7 +9,7 @@ import { ReplayBar } from './ReplayBar';
 import { DebriefModal, PauseModal } from './StatusModals';
 import { TouchControls } from './TouchControls';
 import { IonstormEngine } from '@/src/game/engine';
-import { getMissionById } from '@/src/game/missions';
+import { getMissionById, MISSIONS } from '@/src/game/missions';
 import { useGameStore } from '@/src/game/store';
 import type { CameraMode, MissionId } from '@/src/game/types';
 
@@ -166,11 +166,9 @@ export function IonstormApp() {
     const params = new URLSearchParams(window.location.search);
     let autoStartTimer: number | null = null;
     if (params.get('autostart') === '1') {
-      const mParam = params.get('mission') as MissionId | null;
-      const startId: MissionId =
-        mParam && ['redline', 'cloudbreak', 'ion_divide', 'black_zenith'].includes(mParam)
-          ? mParam
-          : 'redline';
+      const mParam = params.get('mission');
+      const knownIds = MISSIONS.map((m) => m.id) as string[];
+      const startId: MissionId = mParam && knownIds.includes(mParam) ? (mParam as MissionId) : 'redline';
       autoStartTimer = window.setTimeout(() => launchMission(startId), 60);
     }
 

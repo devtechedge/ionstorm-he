@@ -49,7 +49,7 @@ export type WingmanCommand =
   | 'regroup'
   | 'defend_objective';
 
-export type MissionId = 'redline' | 'cloudbreak' | 'ion_divide' | 'black_zenith';
+export type MissionId = 'redline' | 'cloudbreak' | 'ion_divide' | 'black_zenith' | 'gauntlet';
 
 export interface Vec3 {
   x: number;
@@ -532,6 +532,19 @@ export interface HudSnapshot {
   damageFlash: number;
   score: number;
   kills: number;
+  /** Consecutive kills inside the chain window; 1 = no chain bonus yet. */
+  killChain: number;
+  killChainTimer: number;
+  /** Floating combat text anchored in screen space (decays on the simulation clock). */
+  popups: Array<{
+    id: number;
+    text: string;
+    x: number;
+    y: number;
+    ttl: number;
+    maxTtl: number;
+    tone: 'score' | 'shield' | 'info';
+  }>;
   elapsedSec: number;
   waveIndex: number;
   totalWaves: number;

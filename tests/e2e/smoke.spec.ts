@@ -14,7 +14,7 @@ function trackErrors(page: Page): { pageErrors: string[]; failedAssets: string[]
   return { pageErrors, failedAssets };
 }
 
-test.describe('IONSTORM: SKYFRONT — OVERDRIVE IV E2E suite', () => {
+test.describe('IONSTORM: SKYFRONT — OVERDRIVE V E2E suite', () => {
   test('desktop title screen renders canvas, branding, and mission selector', async ({ page }) => {
     const { pageErrors, failedAssets } = trackErrors(page);
     await page.setViewportSize({ width: 1920, height: 1080 });
@@ -38,7 +38,7 @@ test.describe('IONSTORM: SKYFRONT — OVERDRIVE IV E2E suite', () => {
     expect(failedAssets, `Failed assets: ${failedAssets.join(', ')}`).toEqual([]);
   });
 
-  test('all four campaign missions launch cleanly with distinct HUD state', async ({ page }) => {
+  test('all five campaign operations launch cleanly with distinct HUD state', async ({ page }) => {
     const { pageErrors, failedAssets } = trackErrors(page);
     await page.setViewportSize({ width: 1440, height: 900 });
 
@@ -47,6 +47,7 @@ test.describe('IONSTORM: SKYFRONT — OVERDRIVE IV E2E suite', () => {
       { id: 'cloudbreak', marker: 'Solis Transit Platform' },
       { id: 'ion_divide', marker: 'Storm Harvester Spire' },
       { id: 'black_zenith', marker: 'ARCHON-1' },
+      { id: 'gauntlet', marker: 'Break the Assault' },
     ];
 
     for (const c of cases) {

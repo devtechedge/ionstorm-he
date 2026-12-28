@@ -134,6 +134,7 @@ export function createDefaultProfile(): PilotProfile {
       cloudbreak: defaultMissionRecord(),
       ion_divide: defaultMissionRecord(),
       black_zenith: defaultMissionRecord(),
+      gauntlet: defaultMissionRecord(),
     },
     completedTutorial: false,
     settings: { ...DEFAULT_SETTINGS },
@@ -184,7 +185,7 @@ export function migrateProfile(raw: unknown): PilotProfile {
 
   // Migrate missionRecords (v1 used flat `scores` map optionally)
   const rawRecords = (obj.missionRecords ?? obj.missions) as Record<string, unknown> | undefined;
-  const ids: MissionId[] = ['redline', 'cloudbreak', 'ion_divide', 'black_zenith'];
+  const ids: MissionId[] = ['redline', 'cloudbreak', 'ion_divide', 'black_zenith', 'gauntlet'];
   if (rawRecords && typeof rawRecords === 'object') {
     for (const id of ids) {
       const r = rawRecords[id] as Record<string, unknown> | undefined;
