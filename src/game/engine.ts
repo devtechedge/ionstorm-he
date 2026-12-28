@@ -1702,6 +1702,17 @@ export class IonstormEngine {
             this.extracted = true;
             this.score += 500;
             this.replay.recordEvent(this.elapsedMissionSec, 'gate_clear', 'EXTRACTED');
+            // Sync the objective graph before the debrief is built: evaluation normally runs
+            // after this method, which left the extract objective reading incomplete on victory.
+            evaluateObjectiveGraph(
+              this.objectives,
+              this.passedRings.size,
+              this.kills,
+              this.structures,
+              this.bossSpawned,
+              this.enemies.some((e) => e.archetype === 'boss_archon' && e.hp > 0),
+              this.extracted
+            );
             this.finishMission(true, 'Extraction gate reached. Veyra corridor secured.');
           }
         }

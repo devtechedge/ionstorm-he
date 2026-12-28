@@ -910,6 +910,32 @@ test('enemy turnClBoost couples lift and induced drag consistently within maxCL 
   );
 });
 
+test('reaching the extraction gate completes the extract objective for the debrief', () => {
+  const mission = getMissionById('redline');
+  const objectives: MissionRuntimeObjective[] = mission.objectives.map((o) => ({
+    ...o,
+    progress: 0,
+    completed: false,
+    failed: false,
+    unlocked: !o.dependsOn?.length,
+  }));
+  const rings = mission.objectives.find((o) => o.kind === 'pass_gates')?.targetValue ?? 0;
+  const kills = mission.objectives.find((o) => !o.optional && o.kind === 'destroy_count')?.targetValue ?? 0;
+
+  // Primaries done, gate not reached yet: extract objective is unlocked but incomplete
+  const before = evaluateObjectiveGraph(objectives, rings, kills, [], false, false, false);
+  assert.equal(before.allPrimaryComplete, false);
+  const extractObj = objectives.find((o) => o.kind === 'extract');
+  assert.ok(extractObj && extractObj.unlocked === true && extractObj.completed === false);
+
+  // Gate reached (extracted = true) evaluated before the summary is built: all objectives complete
+  const atGate = evaluateObjectiveGraph(objectives, rings, kills, [], false, false, true);
+  assert.equal(extractObj.completed, true);
+  assert.equal(atGate.allPrimaryComplete, true);
+  const primaries = objectives.filter((o) => !o.optional);
+  assert.equal(primaries.filter((o) => o.completed).length, primaries.length);
+});
+
 test('enemy gun lead scales with real time of flight and track quality', () => {
   // 300 m at 360 m/s is a 0.83 s flight and a perfect track leads by that full time
   assert.ok(Math.abs(computeGunLeadTime(300, 360, 1) - 300 / 360) < 1e-6);
