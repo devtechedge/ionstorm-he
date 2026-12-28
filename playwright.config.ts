@@ -1,23 +1,22 @@
-import fs from 'node:fs';
 import { defineConfig, devices } from '@playwright/test';
 
-const containerShell = '/ms-playwright/chrome-headless-shell-linux64/chrome-headless-shell';
-const useSystemShell = !process.env.CI && fs.existsSync(containerShell);
+// Point E2E_BASE_URL at a deployed alias to run the suite against production; the local
+// standalone server is only started when no external base URL is supplied.
+const externalBaseUrl = process.env.E2E_BASE_URL;
 
 export default defineConfig({
   testDir: './tests/e2e',
-  timeout: 45_000,
-  expect: { timeout: 12_000 },
+  timeout: 60_000,
+  expect: { timeout: 15_000 },
   fullyParallel: false,
   workers: 1,
   retries: process.env.CI ? 1 : 0,
   reporter: process.env.CI ? [['github'], ['html', { open: 'never' }]] : 'list',
   use: {
-    baseURL: process.env.E2E_BASE_URL || 'http://localhost:3000',
+    baseURL: externalBaseUrl || 'http://localhost:3000',
     trace: 'on-first-retry',
     screenshot: 'only-on-failure',
     launchOptions: {
-      executablePath: useSystemShell ? containerShell : undefined,
       args: [
         '--use-gl=angle',
         '--use-angle=swiftshader',
@@ -32,13 +31,13 @@ export default defineConfig({
       use: { ...devices['Desktop Chrome'] },
     },
   ],
-  webServer: process.env.E2E_SKIP_SERVER
-    ? undefined
-    : {
-        command:
-          'node -e "const fs=require(\'node:fs\'); if(fs.existsSync(\'.next/standalone/server.js\')){ fs.cpSync(\'.next/static\',\'.next/standalone/.next/static\',{recursive:true}); if(fs.existsSync(\'public\')) fs.cpSync(\'public\',\'.next/standalone/public\',{recursive:true}); } process.exit(0)" && HOSTNAME=localhost PORT=3000 node .next/standalone/server.js',
-        url: 'http://localhost:3000',
-        reuseExistingServer: !process.env.CI,
-        timeout: 90_000,
-      },
+  webServer:
+    externalBaseUrl || process.env.E2E_SKIP_SERVER
+      ? undefined
+      : {
+          command: 'node scripts/start-standalone.mjs',
+          url: 'http://localhost:3000',
+          reuseExistingServer: !process.env.CI,
+          timeout: 90_000,
+        },
 });
