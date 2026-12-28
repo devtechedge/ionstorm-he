@@ -1,5 +1,5 @@
-const CACHE_NAME = 'ionstorm-skyfront-v2';
-const APP_SHELL = ['/', '/icon.svg', '/pwa-192x192.png', '/pwa-512x512.png'];
+const CACHE_NAME = 'ionstorm-skyfront-v3';
+const APP_SHELL = ['/', '/icon.svg', '/pwa-192x192.png', '/pwa-512x512.png', '/pwa-maskable-512x512.png'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(

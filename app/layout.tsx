@@ -40,7 +40,10 @@ export const metadata: Metadata = {
   title: SITE_NAME,
   description: 'High-speed first-person 3D fighter jet combat above the Veyra Expanse. Own the storm. Break the formation.',
   applicationName: 'IONSTORM: SKYFRONT',
-  keywords: ['fighter jet game', 'browser game', 'three.js', 'webgl', 'pwa', 'space shooter'],
+  category: 'games',
+  creator: 'Dev M',
+  publisher: 'Dev M',
+  keywords: ['fighter jet game', 'browser game', 'three.js', 'webgl', 'pwa', 'flight simulator', 'arcade'],
   alternates: {
     canonical: '/',
   },
@@ -52,6 +55,7 @@ export const metadata: Metadata = {
   icons: {
     icon: '/icon.svg',
     apple: '/apple-touch-icon.png',
+    other: [{ rel: 'icon', url: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' }],
   },
   openGraph: {
     title: 'IONSTORM: SKYFRONT',

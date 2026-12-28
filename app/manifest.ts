@@ -9,7 +9,11 @@ export default function manifest(): MetadataRoute.Manifest {
     start_url: '/',
     scope: '/',
     display: 'fullscreen',
-    orientation: 'any',
+    display_override: ['fullscreen', 'standalone'],
+    // Combat needs landscape controls; the title screen still adapts to any viewport in a browser.
+    orientation: 'landscape',
+    lang: 'en',
+    categories: ['games', 'action'],
     background_color: '#081221',
     theme_color: '#081221',
     icons: [
