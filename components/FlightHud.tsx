@@ -42,7 +42,11 @@ export function FlightHud({
   onWingmanCommand,
 }: FlightHudProps) {
   return (
-    <div className="pointer-events-none fixed inset-0 z-20 overflow-hidden select-none">
+    <div
+      data-testid="flight-hud"
+      data-replay-ready={hud.replayAvailable ? 'true' : 'false'}
+      className="pointer-events-none fixed inset-0 z-20 overflow-hidden select-none"
+    >
       {/* Peripheral damage flash */}
       {hud.damageFlash > 0.02 && (
         <div

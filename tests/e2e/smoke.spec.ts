@@ -21,7 +21,8 @@ test.describe('IONSTORM: SKYFRONT — OVERDRIVE IV E2E suite', () => {
     await page.goto('/');
 
     const canvas = page.locator('canvas');
-    await expect(canvas).toBeVisible();
+    // First WebGL boot under software rendering can take well over the default expect timeout
+    await expect(canvas).toBeVisible({ timeout: 45_000 });
     await expect(page.getByRole('button', { name: 'Deploy' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Operations' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Hangar' })).toBeVisible();
@@ -143,6 +144,11 @@ test.describe('IONSTORM: SKYFRONT — OVERDRIVE IV E2E suite', () => {
     await expect
       .poll(async () => (await mslEl.textContent()) ?? '', { timeout: 10000 })
       .not.toMatch(/^MSL 8\/8$/);
+
+    // Wait until the replay ring buffer holds recorded frames so Watch Replay is offered
+    await expect(page.locator('[data-testid="flight-hud"][data-replay-ready="true"]')).toHaveCount(1, {
+      timeout: 20_000,
+    });
 
     await page.getByRole('button', { name: 'Pause mission' }).click();
     await expect(page.getByRole('button', { name: 'Resume Flight' })).toBeVisible();
