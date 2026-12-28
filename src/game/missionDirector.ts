@@ -85,6 +85,22 @@ export function evaluateMissionWaves(
 }
 
 /**
+ * Offsets a wave member inside a 2-D formation disc around the spawn anchor: lateral
+ * (right axis), depth (along heading) and a vertical layer derived from the same angle.
+ * Spreading on both horizontal axes stops wing pairs and lances from stacking on a line.
+ */
+export function computeFormationOffset(
+  angleRad: number,
+  spread: number
+): { lateral: number; depth: number; vertical: number } {
+  return {
+    lateral: Math.cos(angleRad) * spread,
+    depth: Math.sin(angleRad) * spread * 0.7,
+    vertical: Math.sin(angleRad * 2) * spread * 0.25,
+  };
+}
+
+/**
  * Updates objective completion, failure, and dependency unlocking deterministically.
  */
 export function evaluateObjectiveGraph(

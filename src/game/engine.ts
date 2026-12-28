@@ -32,6 +32,7 @@ import {
 import { computeScreenAnchor } from './hud';
 import { FlightInputHub } from './input';
 import {
+  computeFormationOffset,
   computeMissionScoreBonus,
   createDirectorState,
   evaluateMissionWaves,
@@ -88,6 +89,7 @@ import type {
 } from './types';
 import {
   buildRwrThreats,
+  computeGunLeadTime,
   computeLeadPoint,
   createInitialWeaponState,
   stepMissileGuidance,
@@ -885,10 +887,16 @@ export class IonstormEngine {
           const angle = this.rng() * Math.PI * 2;
           const spread = (i === 0 ? 0.25 : 0.7 + this.rng() * 0.4) * group.spreadRadius;
           const dist = group.distanceAhead;
+          // 2-D horizontal formation disc + altitude layer so wave members never stack on a line.
+          const offset = computeFormationOffset(angle, spread);
           const spawnPos: Vec3 = {
-            x: this.aircraft.position.x + fwd.x * dist + right.x * Math.cos(angle) * spread,
-            y: clamp(this.aircraft.position.y + group.altitudeOffset + (this.rng() - 0.5) * 60, 260, 1650),
-            z: this.aircraft.position.z + fwd.z * dist + right.z * Math.cos(angle) * spread,
+            x: this.aircraft.position.x + fwd.x * (dist + offset.depth) + right.x * offset.lateral,
+            y: clamp(
+              this.aircraft.position.y + group.altitudeOffset + offset.vertical + (this.rng() - 0.5) * 60,
+              260,
+              1650
+            ),
+            z: this.aircraft.position.z + fwd.z * (dist + offset.depth) + right.z * offset.lateral,
           };
           const callsign = `${group.callsignPrefix}-${i + 1}`;
           this.spawnSingleEnemy(
@@ -1471,10 +1479,13 @@ export class IonstormEngine {
 
       if (decision.fireProjectile) {
         const spec = ENEMY_SPECS[e.archetype];
+        const distToAim = Math.hypot(targetPos.x - e.position.x, targetPos.y - e.position.y, targetPos.z - e.position.z);
+        // Lead by actual time of flight (scaled by track quality) instead of a fixed quarter second.
+        const leadTime = computeGunLeadTime(distToAim, spec.projectileSpeed, e.trackQuality);
         const aimPos = {
-          x: targetPos.x + targetVel.x * 0.25,
-          y: targetPos.y + targetVel.y * 0.25,
-          z: targetPos.z + targetVel.z * 0.25,
+          x: targetPos.x + targetVel.x * leadTime,
+          y: targetPos.y + targetVel.y * leadTime,
+          z: targetPos.z + targetVel.z * leadTime,
         };
         const dir = vecNormalize({
           x: aimPos.x - e.position.x,
@@ -1483,14 +1494,19 @@ export class IonstormEngine {
         });
         const sp = spec.projectileSpeed;
         const shots = e.archetype === 'boss_archon' ? (e.bossPhase === 3 ? 3 : 2) : 1;
+        // Long-range dispersion: a threat at range without laser accuracy.
+        const dispersion = (0.012 + (1 - e.trackQuality) * 0.028) * clamp(distToAim / 800, 0.5, 2.0);
         for (let s = 0; s < shots; s++) {
           const spread = (s - (shots - 1) * 0.5) * 0.08;
+          const jx = (this.rng() - 0.5) * dispersion;
+          const jy = (this.rng() - 0.5) * dispersion * 0.6;
+          const vdir = vecNormalize({ x: dir.x + spread + jx, y: dir.y + jy, z: dir.z - spread * 0.5 });
           this.spawnProjectile(
             e.id,
             Boolean(e.isFriendly),
             e.isFriendly ? 'cannon' : spec.projectileKind,
             { x: e.position.x + dir.x * (e.radius + 4), y: e.position.y, z: e.position.z + dir.z * (e.radius + 4) },
-            { x: (dir.x + spread) * sp, y: dir.y * sp, z: (dir.z - spread * 0.5) * sp },
+            { x: vdir.x * sp, y: vdir.y * sp, z: vdir.z * sp },
             spec.projectileDamage,
             1.0,
             2.9,

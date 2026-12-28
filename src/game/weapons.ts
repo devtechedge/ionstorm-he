@@ -141,6 +141,22 @@ export function computeLeadPoint(
 }
 
 /**
+ * Flight time an enemy gun should lead by: real distance / projectile speed, clamped, and
+ * scaled down when sensor track quality is poor. A fixed lead time falls behind crossing
+ * targets at long range and overshoots at knife range.
+ */
+export function computeGunLeadTime(
+  distance: number,
+  projectileSpeed: number,
+  trackQuality: number,
+  maxLeadSec = 1.5
+): number {
+  const timeOfFlight = clamp(distance / Math.max(projectileSpeed, 1), 0, maxLeadSec);
+  const quality = clamp(trackQuality, 0, 1);
+  return timeOfFlight * (0.55 + 0.45 * quality);
+}
+
+/**
  * Computes relative bearing (0=ahead, 90=right, 180=astern, 270=left) for RWR display.
  */
 export function computeRwrBearingDeg(listenerPos: Vec3, listenerQuat: Quat, threatPos: Vec3): number {

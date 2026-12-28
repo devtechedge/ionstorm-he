@@ -536,6 +536,21 @@ export function getComponentModifiers(enemy: EnemyEntity): {
   };
 }
 
+export const ENEMY_ARENA_RADIUS = 3400;
+export const ARENA_GOAL_MARGIN = 500;
+
+/**
+ * Keeps an AI goal inside the combat arena so disengaging or retreating aircraft turn
+ * back before leaving radar and missile seeker range.
+ */
+export function clampGoalToArena(goal: Vec3, arenaRadius = ENEMY_ARENA_RADIUS): Vec3 {
+  const maxRadius = arenaRadius - ARENA_GOAL_MARGIN;
+  const dist = Math.hypot(goal.x, goal.z);
+  if (dist <= maxRadius || dist < 1e-6) return goal;
+  const scale = maxRadius / dist;
+  return { x: goal.x * scale, y: goal.y, z: goal.z * scale };
+}
+
 /**
  * Steps a single enemy or friendly wingman with aerodynamic velocity inertia,
  * sensor track quality, tactical BFM maneuvers, countermeasures, and telegraphing.
@@ -856,6 +871,12 @@ export function stepEnemyAI(
   goal.y = clamp(goal.y + sepY, 200, 1750);
   goal.z += sepZ;
 
+  // Arena boundary: pull goals back inside the combat box so retreating aircraft cannot
+  // outrun the missile seeker or radar range and stall the final kill objective.
+  const arenaGoal = clampGoalToArena(goal);
+  goal.x = arenaGoal.x;
+  goal.z = arenaGoal.z;
+
   // Shared aerodynamic force dynamics (lift, drag, density, stall, sideslip, gravity & turn energy bleed)
   const spec = ENEMY_SPECS[enemy.archetype];
   const fwd = getAircraftForward(enemy.quaternion);
@@ -991,6 +1012,20 @@ export function stepEnemyAI(
   enemy.position.x += enemy.velocity.x * dt;
   enemy.position.y = clamp(enemy.position.y + enemy.velocity.y * dt, 180, 1850);
   enemy.position.z += enemy.velocity.z * dt;
+
+  // Hard perimeter safety net: slide along the arena wall instead of leaving it.
+  const horizRadius = Math.hypot(enemy.position.x, enemy.position.z);
+  if (horizRadius > ENEMY_ARENA_RADIUS) {
+    const nx = enemy.position.x / horizRadius;
+    const nz = enemy.position.z / horizRadius;
+    enemy.position.x = nx * ENEMY_ARENA_RADIUS;
+    enemy.position.z = nz * ENEMY_ARENA_RADIUS;
+    const outwardSpeed = enemy.velocity.x * nx + enemy.velocity.z * nz;
+    if (outwardSpeed > 0) {
+      enemy.velocity.x -= outwardSpeed * nx;
+      enemy.velocity.z -= outwardSpeed * nz;
+    }
+  }
 
   // True stall flag, AoA, sideslip & normal G-load telemetry
   enemy.aoaDeg = aoaDeg;

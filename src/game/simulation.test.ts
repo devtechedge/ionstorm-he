@@ -23,6 +23,7 @@ import {
   testSweptComponentOBBHit,
 } from './collision';
 import {
+  computeGunLeadTime,
   computeLeadPoint,
   computeRwrBearingDeg,
   createInitialWeaponState,
@@ -32,8 +33,11 @@ import {
   updateWeaponCooldowns,
 } from './weapons';
 import {
+  ARENA_GOAL_MARGIN,
   assignAttackTokens,
+  clampGoalToArena,
   createEnemyEntity,
+  ENEMY_ARENA_RADIUS,
   ENEMY_SPECS,
   getComponentModifiers,
   selectManeuver,
@@ -41,6 +45,7 @@ import {
   stepEnemyAI,
 } from './ai';
 import {
+  computeFormationOffset,
   computeMissionScoreBonus,
   createDirectorState,
   evaluateMissionWaves,
@@ -903,5 +908,63 @@ test('enemy turnClBoost couples lift and induced drag consistently within maxCL 
     hardTurnScout.speed <= levelScout.speed + 25,
     `Hard turn must not produce unphysical free speed (turn=${hardTurnScout.speed.toFixed(1)}, level=${levelScout.speed.toFixed(1)})`
   );
+});
+
+test('enemy gun lead scales with real time of flight and track quality', () => {
+  // 300 m at 360 m/s is a 0.83 s flight and a perfect track leads by that full time
+  assert.ok(Math.abs(computeGunLeadTime(300, 360, 1) - 300 / 360) < 1e-6);
+  // Long range is clamped at maxLeadSec while poor track quality shortens the lead
+  const longPerfect = computeGunLeadTime(1400, 320, 1);
+  const longPoor = computeGunLeadTime(1400, 320, 0.25);
+  assert.ok(Math.abs(longPerfect - 1.5) < 1e-6, `Expected clamp at 1.5 s, got ${longPerfect}`);
+  assert.ok(longPoor < longPerfect && longPoor > 0.8);
+  // Lead grows with range instead of staying at the old fixed 0.25 s
+  assert.ok(computeGunLeadTime(150, 430, 1) < computeGunLeadTime(700, 430, 1));
+  assert.ok(computeGunLeadTime(500, 430, 1) > 0.25);
+  // Crossing target at 500 m / 430 m/s: a 120 m/s crossing target is led by ~1.16 s of velocity
+  const lead = computeGunLeadTime(500, 430, 1);
+  const vel = { x: 120, y: 0, z: 0 };
+  assert.ok(Math.abs(vel.x * lead - (120 * 500) / 430) < 1e-6);
+});
+
+test('wave formation offsets fill a 2-D disc with an altitude layer instead of a line', () => {
+  const offsets = [0, 0.7, 1.9, 3.3, 4.4, 5.6].map((a) => computeFormationOffset(a, 200));
+  const lateral = offsets.map((o) => Number(o.lateral.toFixed(2)));
+  const depth = offsets.map((o) => Number(o.depth.toFixed(2)));
+  const vertical = offsets.map((o) => Number(o.vertical.toFixed(2)));
+  assert.equal(new Set(lateral).size, lateral.length, 'Lateral offsets should be unique across angles');
+  assert.equal(new Set(depth).size, depth.length, 'Depth offsets should vary, not collapse to a line');
+  assert.ok(Math.max(...depth) - Math.min(...depth) > 100, 'Depth spread should be a real fraction of the radius');
+  assert.ok(vertical.some((v) => Math.abs(v) > 20), 'Altitude layer should vary with formation angle');
+  // Every offset stays within the spread radius on the horizontal plane
+  offsets.forEach((o) => {
+    const horizontal = Math.hypot(o.lateral, o.depth);
+    assert.ok(horizontal <= 200 + 1e-6);
+  });
+});
+
+test('arena boundary turns retreating enemies back toward the fight', () => {
+  const clamped = clampGoalToArena({ x: 0, y: 600, z: -6000 });
+  assert.ok(Math.abs(Math.hypot(clamped.x, clamped.z) - (ENEMY_ARENA_RADIUS - ARENA_GOAL_MARGIN)) < 1e-6);
+  const inside = { x: 400, y: 600, z: -900 };
+  assert.deepEqual(clampGoalToArena(inside), inside);
+
+  // A damaged scout fleeing outward from the centre must curve back inside the arena
+  const runner = createEnemyEntity('r1', 'VSP-9', 'scout', { x: 0, y: 600, z: -3250 });
+  runner.hp = runner.maxHp * 0.1;
+  runner.aiState = 'retreat';
+  runner.maneuver = 'disengage';
+  runner.maneuverTimer = 30;
+  runner.stateTimer = 30;
+  const startDist = Math.hypot(runner.position.x, runner.position.z);
+  for (let i = 0; i < 900; i++) {
+    stepEnemyAI(runner, { x: 0, y: 600, z: 0 }, { x: 0, y: 0, z: 0 }, [runner], 1 / 60, i / 60, {
+      targetHpRatio: 1,
+      airDensityMult: 1,
+    });
+  }
+  const endDist = Math.hypot(runner.position.x, runner.position.z);
+  assert.ok(endDist <= ENEMY_ARENA_RADIUS + 1, `Enemy must stay inside the arena, got ${endDist.toFixed(0)}`);
+  assert.ok(endDist < startDist, `Retreating enemy must turn back inward (${startDist.toFixed(0)} -> ${endDist.toFixed(0)})`);
 });
 
