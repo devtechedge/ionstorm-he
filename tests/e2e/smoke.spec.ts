@@ -187,13 +187,16 @@ test.describe('IONSTORM: SKYFRONT — OVERDRIVE IV E2E suite', () => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto('/?autostart=1&mission=redline');
 
-    await expect(page.getByText(/Rotate to landscape/i)).toBeVisible();
+    // Portrait has no touch controls, so the sortie pauses instead of running unplayable
+    await expect(page.getByRole('dialog', { name: 'Rotate to landscape to resume' })).toBeVisible();
+    await expect(page.getByText(/Rotate to landscape/i).first()).toBeVisible();
     await expect(page.getByLabel('Flight control stick')).toHaveCount(0);
-    await expect(page.getByRole('button', { name: 'Pause mission' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Pause mission' })).toHaveCount(0);
 
-    // Rotate viewport to landscape and confirm full touch controls appear cleanly
+    // Rotate viewport to landscape: the auto-paused sortie resumes with full touch controls
     await page.setViewportSize({ width: 844, height: 390 });
     await expect(page.getByText(/Rotate to landscape/i)).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Pause mission' })).toBeVisible();
     const stick = page.getByLabel('Flight control stick');
     const brkBtn = page.getByRole('button', { name: 'Hold airbrake' });
     const fireBtn = page.getByRole('button', { name: 'Fire nose cannon' });

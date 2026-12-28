@@ -30,6 +30,7 @@ export function IonstormApp() {
   const webglUnavailable = useGameStore((s) => s.webglUnavailable);
   const [isPortraitCombat, setIsPortraitCombat] = useState(false);
   const portraitRef = useRef(false);
+  const portraitAutoPausedRef = useRef(false);
 
   const hydrateProfile = useGameStore((s) => s.hydrateProfile);
   const setGameState = useGameStore((s) => s.setGameState);
@@ -88,6 +89,20 @@ export function IonstormApp() {
     },
     [clearDebrief, selectMission, setGameState, setMenuOpen]
   );
+
+  // Portrait screens have no touch controls, so freeze the simulation instead of letting
+  // the fight continue without input. Leaving portrait resumes the auto-paused sortie.
+  useEffect(() => {
+    if (isPortraitCombat && gameState === 'playing') {
+      portraitAutoPausedRef.current = true;
+      setGameState('paused');
+      engineRef.current?.setMode('paused');
+    } else if (!isPortraitCombat && gameState === 'paused' && portraitAutoPausedRef.current) {
+      portraitAutoPausedRef.current = false;
+      setGameState('playing');
+      engineRef.current?.setMode('playing');
+    }
+  }, [gameState, isPortraitCombat, setGameState]);
 
   const handlePauseToggle = useCallback(() => {
     const cur = useGameStore.getState().gameState;
@@ -416,8 +431,34 @@ export function IonstormApp() {
         />
       )}
 
+      {/* PORTRAIT AUTO-PAUSE OVERLAY */}
+      {gameState === 'paused' && !menuOpen && isPortraitCombat && (
+        <div
+          role="dialog"
+          aria-label="Rotate to landscape to resume"
+          className="fixed inset-0 z-40 flex items-center justify-center bg-[#050c18]/85 p-4"
+        >
+          <div className="w-full max-w-xs rounded border border-cyan-400/60 bg-[#0d1b2d] p-6 text-center text-slate-100 shadow-2xl">
+            <Smartphone className="mx-auto h-9 w-9 rotate-90 text-amber-300" />
+            <div className="mt-3 font-mono-hud text-xs text-cyan-300">SORTIE PAUSED</div>
+            <h2 className="mt-1 font-display text-xl font-bold text-white">Rotate to landscape to resume</h2>
+            <p className="mt-2 text-xs leading-relaxed text-slate-300">
+              {activeMission.code} - {activeMission.title} is frozen while the screen is upright, so the
+              dogfight picks up exactly where you left it.
+            </p>
+            <button
+              type="button"
+              onClick={handleReturnToTitle}
+              className="mt-5 inline-flex min-h-[44px] w-full items-center justify-center rounded border border-slate-700 text-sm font-semibold text-slate-300 hover:bg-slate-800"
+            >
+              Return to Title
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* PAUSE MODAL */}
-      {gameState === 'paused' && !menuOpen && (
+      {gameState === 'paused' && !menuOpen && !isPortraitCombat && (
         <PauseModal
           missionTitle={`${activeMission.code} - ${activeMission.title}`}
           onResume={handlePauseToggle}
