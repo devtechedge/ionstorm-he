@@ -979,8 +979,9 @@ export function stepEnemyAI(
   const densityThrustFactor = clamp(0.68 + 0.32 * (rho / 1.225), 0.65, 1.05);
   const thrustMag = spec.maxThrust * throttleCmd * densityThrustFactor;
 
-  // Gentle auto-trim lift keep heavy bombers/interceptors from sinking unnaturally during level cruise
-  const trimLift = Math.max(0, spec.mass * GRAVITY * newUp.y - liftMag) * 0.72;
+  // Gentle auto-trim lift only helps near-level, low-AoA cruise; hard pulls must bleed energy
+  const trimGate = Math.abs(aoaDeg) < 8 && Math.abs(newUp.y) > 0.8 ? 0.6 : 0.15;
+  const trimLift = Math.max(0, spec.mass * GRAVITY * newUp.y - liftMag) * trimGate;
   const invMass = 1 / spec.mass;
   const fx = newFwd.x * thrustMag - velDir.x * dragMag + liftDir.x * (liftMag + trimLift) + newRight.x * sideForceMag;
   const fy = newFwd.y * thrustMag - velDir.y * dragMag + liftDir.y * (liftMag + trimLift) + newRight.y * sideForceMag - spec.mass * GRAVITY;
@@ -990,7 +991,8 @@ export function stepEnemyAI(
   let vy = enemy.velocity.y + fy * invMass * dt;
   let vz = enemy.velocity.z + fz * invMass * dt;
 
-  // Mild wing-alignment cohesion keeps flight paths sharp without erasing sideslip or inertia
+  // Wing-alignment cohesion keeps flight paths coherent without erasing sideslip or inertia;
+  // a lower rate lets velocity lag the nose through hard turns so energy fighting matters.
   const rawSpd = Math.hypot(vx, vy, vz);
   const clampedSpd = clamp(rawSpd, spec.minSpeed, spec.maxSpeed);
   if (rawSpd > 0.01 && Math.abs(rawSpd - clampedSpd) > 0.01) {
@@ -999,7 +1001,7 @@ export function stepEnemyAI(
     vy *= s;
     vz *= s;
   }
-  const cohesion = 1 - Math.exp(-(enemy.archetype === 'guardian' || enemy.archetype === 'boss_archon' ? 1.4 : 2.3) * dt);
+  const cohesion = 1 - Math.exp(-(enemy.archetype === 'guardian' || enemy.archetype === 'boss_archon' ? 0.9 : 1.4) * dt);
   vx += (newFwd.x * clampedSpd - vx) * cohesion;
   vy += (newFwd.y * clampedSpd - vy) * cohesion;
   vz += (newFwd.z * clampedSpd - vz) * cohesion;

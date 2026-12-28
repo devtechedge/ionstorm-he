@@ -912,6 +912,26 @@ test('enemy turnClBoost couples lift and induced drag consistently within maxCL 
   );
 });
 
+test('hard-turning enemies carry real velocity inertia and stay within their speed envelope', () => {
+  const turner = createEnemyEntity('t_in', 'TRN-3', 'interceptor', { x: 0, y: 600, z: -400 });
+  let maxSideslip = 0;
+  for (let i = 0; i < 240; i++) {
+    stepEnemyAI(
+      turner,
+      { x: Math.cos(i / 20) * 300, y: 600, z: -400 + Math.sin(i / 20) * 300 },
+      { x: 0, y: 0, z: 0 },
+      [turner],
+      1 / 60,
+      i / 60,
+      { targetHpRatio: 1, airDensityMult: 1 }
+    );
+    maxSideslip = Math.max(maxSideslip, Math.abs(turner.sideslipDeg));
+  }
+  // Cohesion no longer snaps velocity onto the nose every frame: a sustained turn carries visible lag
+  assert.ok(maxSideslip > 5, `Expected velocity to lag the nose in a sustained turn, got ${maxSideslip.toFixed(1)} deg`);
+  assert.ok(turner.speed >= turner.minSpeed - 2 && turner.speed <= turner.maxSpeed + 2);
+});
+
 test('replay KO tumble is reconstructed from the recorded koTimer', () => {
   assert.deepEqual(computeReplayKoTumble(0), { rollRad: 0, pitchRad: 0, sinkMeters: 0 });
   const fresh = computeReplayKoTumble(REPLAY_KO_TUMBLE_SEC);
