@@ -12,12 +12,17 @@ export class SoundEngine {
   private windFilter: BiquadFilterNode | null = null;
   private musicGain: GainNode | null = null;
   private musicOsc: OscillatorNode | null = null;
+  private noiseBuffer: AudioBuffer | null = null;
   private lockBeepTimer = 0;
   private warningTimer = 0;
   private volume = 0.72;
   private muted = false;
   private musicEnabled = true;
   private unlocked = false;
+  // Adaptive music sequencer state (16th-note steps, 4-bar progression in A minor)
+  private musicStep = 0;
+  private musicTimer = 0;
+  private musicIntensity = 0;
 
   public unlock(): void {
     if (this.unlocked && this.ctx) {
@@ -55,13 +60,14 @@ export class SoundEngine {
       this.engineOsc.start();
       this.engineSubOsc.start();
 
-      // Filtered white noise for wind & afterburner rush
+      // Shared 2 s white-noise buffer for wind, cannon, explosions and percussion (no per-shot allocation)
       const bufferSize = this.ctx.sampleRate * 2;
       const noiseBuffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
       const data = noiseBuffer.getChannelData(0);
       for (let i = 0; i < bufferSize; i++) {
         data[i] = Math.random() * 2 - 1;
       }
+      this.noiseBuffer = noiseBuffer;
       const noiseSource = this.ctx.createBufferSource();
       noiseSource.buffer = noiseBuffer;
       noiseSource.loop = true;
@@ -78,18 +84,23 @@ export class SoundEngine {
       this.windGain.connect(this.masterGain);
       noiseSource.start();
 
-      // Low atmospheric synth drone (music bed)
+      // Music bus: adaptive synth score is scheduled into this gain node
       this.musicGain = this.ctx.createGain();
       this.musicGain.gain.value = 0;
+      this.musicGain.connect(this.masterGain);
+
+      // Low atmospheric drone under the score
       const musicFilter = this.ctx.createBiquadFilter();
       musicFilter.type = 'lowpass';
       musicFilter.frequency.value = 240;
+      const droneGain = this.ctx.createGain();
+      droneGain.gain.value = 0.12;
       this.musicOsc = this.ctx.createOscillator();
       this.musicOsc.type = 'sawtooth';
       this.musicOsc.frequency.value = 55; // A1 cobalt pulse
       this.musicOsc.connect(musicFilter);
-      musicFilter.connect(this.musicGain);
-      this.musicGain.connect(this.masterGain);
+      musicFilter.connect(droneGain);
+      droneGain.connect(this.musicGain);
       this.musicOsc.start();
 
       this.unlocked = true;
@@ -102,8 +113,11 @@ export class SoundEngine {
     this.volume = volume;
     this.muted = muted;
     this.musicEnabled = musicEnabled;
-    if (this.masterGain && this.ctx) {
+    if (!this.ctx || !this.masterGain) return;
+    try {
       this.masterGain.gain.setTargetAtTime(muted ? 0 : volume, this.ctx.currentTime, 0.04);
+    } catch {
+      // Ignore closed context
     }
   }
 
@@ -113,7 +127,8 @@ export class SoundEngine {
     afterburner: boolean,
     lockStatus: 'none' | 'acquiring' | 'locked' | 'lost',
     incomingMissile: boolean,
-    dt: number
+    dt: number,
+    combatIntensity = 0
   ): void {
     if (!this.ctx || !this.engineGain || !this.engineOsc || !this.engineSubOsc || !this.windGain || !this.windFilter || !this.musicGain) return;
     const now = this.ctx.currentTime;
@@ -132,7 +147,12 @@ export class SoundEngine {
     this.windFilter.frequency.setTargetAtTime(afterburner ? 980 : 320 + speedNorm * 580, now, 0.08);
     this.windGain.gain.setTargetAtTime(afterburner ? 0.18 : 0.03 + speedNorm * 0.06, now, 0.08);
 
-    this.musicGain.gain.setTargetAtTime(this.musicEnabled ? 0.045 : 0, now, 0.25);
+    this.musicGain.gain.setTargetAtTime(this.musicEnabled ? 0.55 : 0, now, 0.25);
+
+    // Adaptive score: tempo and layers scale with combat intensity (0 = cruise, 1 = furball)
+    if (this.musicEnabled) {
+      this.tickMusic(dt, Math.max(0, Math.min(1, combatIntensity)));
+    }
 
     // Lock-on tones
     this.lockBeepTimer -= dt;
@@ -150,6 +170,104 @@ export class SoundEngine {
       this.playTone(980, 0.09, 'triangle', 0.15);
       this.playTone(620, 0.09, 'triangle', 0.11, 0.11);
       this.warningTimer = 0.42;
+    }
+  }
+
+  // --- Adaptive music sequencer ---------------------------------------------------------------
+
+  private static readonly BARS: Array<{ root: number; triad: number[] }> = [
+    { root: 55.0, triad: [220.0, 261.63, 329.63, 440.0] }, // Am
+    { root: 43.65, triad: [174.61, 220.0, 261.63, 349.23] }, // F
+    { root: 65.41, triad: [261.63, 329.63, 392.0, 523.25] }, // C
+    { root: 49.0, triad: [196.0, 246.94, 293.66, 392.0] }, // G
+  ];
+
+  private tickMusic(dt: number, intensity: number): void {
+    if (!this.ctx || !this.musicGain) return;
+    this.musicIntensity += (intensity - this.musicIntensity) * Math.min(1, dt * 1.4);
+    const level = this.musicIntensity;
+    const bpm = 94 + level * 30; // 94 bpm cruising -> 124 bpm in a furball
+    const stepDur = 60 / bpm / 4; // 16th note
+    this.musicTimer -= dt;
+    if (this.musicTimer > 0) return;
+    this.musicTimer += stepDur;
+    if (this.musicTimer < -stepDur) this.musicTimer = stepDur;
+    const s = this.musicStep++ % 64;
+    const step = s % 16;
+    const bar = SoundEngine.BARS[Math.floor(s / 16) % SoundEngine.BARS.length];
+    const bus = this.musicGain;
+
+    // Kick: four on the floor, softer during cruise
+    if (step % 4 === 0 && level > 0.04) {
+      this.toneTo(bus, 120, 0.16, 'sine', 0.16 + level * 0.12, 0, 42);
+    }
+    // Snare / clap on the backbeat once the fight is on
+    if ((step === 4 || step === 12) && level > 0.3) {
+      this.noiseTo(bus, 0.09, 'bandpass', 1900, 0.05 + level * 0.04);
+    }
+    // Hi-hats: off-beat eighths, sixteenths at high intensity
+    if ((step % 2 === 0 || level > 0.65) && step % 4 !== 0 && level > 0.12) {
+      this.noiseTo(bus, 0.028, 'highpass', 6800, 0.018 + level * 0.014);
+    }
+    // Synthwave bass: eighth-note pulse with a fifth pickup
+    if (step % 2 === 0) {
+      const fifth = step === 6 || step === 14;
+      const freq = fifth ? bar.root * 3 : bar.root * 2;
+      this.toneTo(bus, freq, stepDur * 1.7, 'sawtooth', 0.075 + level * 0.035, 0, freq * 0.985);
+    }
+    // Arpeggio: eighths when engaged, sixteenths when it is hot
+    if (level > 0.28 && (step % 2 === 0 || level > 0.72)) {
+      const idx = (Math.floor(s / (level > 0.72 ? 1 : 2)) + Math.floor(s / 16) * 2) % bar.triad.length;
+      const note = bar.triad[idx] * (step >= 8 ? 2 : 1);
+      this.toneTo(bus, note, stepDur * 1.35, 'triangle', 0.028 + level * 0.024);
+    }
+    // Pad: soft sustained chord swell on each bar start
+    if (step === 0) {
+      const barLen = stepDur * 16;
+      this.toneTo(bus, bar.root * 4, barLen * 0.95, 'sawtooth', 0.03, 0, bar.root * 3.98);
+      this.toneTo(bus, bar.root * 6, barLen * 0.95, 'sawtooth', 0.02, 0, bar.root * 5.97);
+    }
+  }
+
+  private toneTo(dest: AudioNode, freq: number, duration: number, type: OscillatorType, gainAmt: number, delay = 0, freqEnd?: number): void {
+    if (!this.ctx || this.muted) return;
+    try {
+      const now = this.ctx.currentTime + delay;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, now);
+      if (freqEnd !== undefined) osc.frequency.exponentialRampToValueAtTime(Math.max(20, freqEnd), now + duration);
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.linearRampToValueAtTime(gainAmt, now + 0.008);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+      osc.connect(g);
+      g.connect(dest);
+      osc.start(now);
+      osc.stop(now + duration + 0.03);
+    } catch {
+      // Ignore scheduling errors on a closing context
+    }
+  }
+
+  private noiseTo(dest: AudioNode, duration: number, filterType: BiquadFilterType, filterFreq: number, gainAmt: number): void {
+    if (!this.ctx || !this.noiseBuffer || this.muted) return;
+    try {
+      const now = this.ctx.currentTime;
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = filterType;
+      filter.frequency.value = filterFreq;
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(gainAmt, now);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+      src.connect(filter);
+      filter.connect(g);
+      g.connect(dest);
+      src.start(now, Math.random() * 1.5, duration + 0.03);
+    } catch {
+      // Ignore scheduling errors on a closing context
     }
   }
 
@@ -172,6 +290,24 @@ export class SoundEngine {
   private playNoiseBurst(duration: number, filterFreq: number, gainAmt: number): void {
     if (!this.ctx || !this.masterGain || this.muted) return;
     const now = this.ctx.currentTime;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.value = filterFreq;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(gainAmt, now);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+    filter.connect(g);
+    g.connect(this.masterGain);
+
+    if (this.noiseBuffer) {
+      // Reuse the shared noise buffer: no per-shot AudioBuffer allocation
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      src.connect(filter);
+      src.start(now, Math.random() * Math.max(0.01, 2 - duration - 0.05), duration + 0.03);
+      return;
+    }
+
     const len = Math.max(128, Math.floor(this.ctx.sampleRate * duration));
     const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
     const ch = buf.getChannelData(0);
@@ -180,15 +316,7 @@ export class SoundEngine {
     }
     const src = this.ctx.createBufferSource();
     src.buffer = buf;
-    const filter = this.ctx.createBiquadFilter();
-    filter.type = 'bandpass';
-    filter.frequency.value = filterFreq;
-    const g = this.ctx.createGain();
-    g.gain.setValueAtTime(gainAmt, now);
-    g.gain.exponentialRampToValueAtTime(0.0001, now + duration);
     src.connect(filter);
-    filter.connect(g);
-    g.connect(this.masterGain);
     src.start(now);
   }
 

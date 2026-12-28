@@ -1732,15 +1732,23 @@ export class IonstormEngine {
       })),
     }));
 
-    // Update continuous Web Audio synthesizer
+    // Update continuous Web Audio synthesizer; combat intensity drives the adaptive score
     const incomingMissile = this.missiles.some((m) => m.active && !m.friendly && m.targetId === 'player');
+    let engagedHostiles = 0;
+    for (const e of this.enemies) {
+      if (e.isFriendly || e.koTimer > 0) continue;
+      const d = Math.hypot(e.position.x - this.aircraft.position.x, e.position.z - this.aircraft.position.z);
+      if (d < 1500) engagedHostiles++;
+    }
+    const combatIntensity = clamp(engagedHostiles / 3, 0, 1) * 0.75 + (incomingMissile || this.weapons.lockStatus === 'locked' ? 0.25 : 0);
     this.audio.updateContinuous(
       true,
       clamp(this.aircraft.airspeed / DEFAULT_FLIGHT_PARAMS.maxSpeed, 0, 1),
       this.aircraft.afterburner,
       this.weapons.lockStatus,
       incomingMissile,
-      dt
+      dt,
+      combatIntensity
     );
   }
 
