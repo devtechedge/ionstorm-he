@@ -25,9 +25,9 @@
     "start": "next start",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
-    "test": "bun test src/game/simulation.test.ts",
+    "test": "bun test src/game",
     "test:e2e": "playwright test",
-    "verify": "bun run typecheck && bun run lint && bun test src/game/simulation.test.ts && bun run build"
+    "verify": "bun run typecheck && bun run lint && bun run test && bun run build"
   },
   "dependencies": {
     "clsx": "^2.1.1",

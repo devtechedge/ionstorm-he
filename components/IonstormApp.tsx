@@ -29,6 +29,7 @@ export function IonstormApp() {
   const webglLost = useGameStore((s) => s.webglLost);
   const webglUnavailable = useGameStore((s) => s.webglUnavailable);
   const [isPortraitCombat, setIsPortraitCombat] = useState(false);
+  const portraitRef = useRef(false);
 
   const hydrateProfile = useGameStore((s) => s.hydrateProfile);
   const setGameState = useGameStore((s) => s.setGameState);
@@ -50,13 +51,16 @@ export function IonstormApp() {
   useEffect(() => {
     const check = () => {
       const portrait = window.innerHeight > window.innerWidth && window.innerWidth < 680;
+      portraitRef.current = portrait;
       setIsPortraitCombat(portrait);
     };
     const timer = window.setTimeout(check, 0);
     window.addEventListener('resize', check);
+    window.addEventListener('orientationchange', check);
     return () => {
       window.clearTimeout(timer);
       window.removeEventListener('resize', check);
+      window.removeEventListener('orientationchange', check);
     };
   }, []);
 
@@ -177,6 +181,18 @@ export function IonstormApp() {
   useEffect(() => {
     engineRef.current?.syncProfile(profile);
   }, [profile]);
+
+  // Release held mouse buttons on mouseup anywhere in the window or when focus leaves,
+  // so releasing over the HUD or outside the canvas cannot leave the cannon firing.
+  useEffect(() => {
+    const release = () => engineRef.current?.input.setMouseButtons(false, false);
+    window.addEventListener('mouseup', release);
+    window.addEventListener('blur', release);
+    return () => {
+      window.removeEventListener('mouseup', release);
+      window.removeEventListener('blur', release);
+    };
+  }, []);
 
   // Title screen keyboard start shortcut (Enter / Space)
   useEffect(() => {

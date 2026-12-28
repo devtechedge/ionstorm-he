@@ -22,7 +22,7 @@ export interface TouchInputOverrides {
 export class FlightInputHub {
   private keys = new Set<string>();
   private mouseFire = false;
-  private mouseMissile = false;
+  private prevPadMissile = false;
   private throttleValue = 0.68;
   private pendingCycleTarget = false;
   private pendingFlare = false;
@@ -119,7 +119,6 @@ export class FlightInputHub {
   public setMouseButtons(fireCannon: boolean, fireMissile: boolean): void {
     this.mouseFire = fireCannon;
     if (fireMissile) this.pendingMissile = true;
-    this.mouseMissile = fireMissile;
   }
 
   public triggerOneShot(action: 'missile' | 'ion' | 'flare' | 'shield' | 'cycle'): void {
@@ -174,7 +173,7 @@ export class FlightInputHub {
   public clearAll(): void {
     this.keys.clear();
     this.mouseFire = false;
-    this.mouseMissile = false;
+    this.prevPadMissile = false;
     this.pendingCycleTarget = false;
     this.pendingFlare = false;
     this.pendingShield = false;
@@ -259,8 +258,10 @@ export class FlightInputHub {
 
     const padFire = Boolean(pad?.buttons[0]?.pressed);
     const padMissile = Boolean(pad?.buttons[1]?.pressed);
+    const padMissileDown = padMissile && !this.prevPadMissile;
     const padFlare = Boolean(pad?.buttons[2]?.pressed);
     const padIon = Boolean(pad?.buttons[3]?.pressed);
+    this.prevPadMissile = padMissile;
 
     const frame: InputFrame = {
       roll,
@@ -269,7 +270,7 @@ export class FlightInputHub {
       throttle,
       afterburner,
       fireCannon: this.keys.has('Space') || this.mouseFire || this.touch.fireCannon || padFire,
-      fireMissile: this.pendingMissile || this.mouseMissile || this.touch.fireMissile || padMissile,
+      fireMissile: this.pendingMissile || this.touch.fireMissile || padMissileDown,
       fireIon: this.pendingIon || this.touch.fireIon || padIon,
       deployFlare: this.pendingFlare || this.touch.deployFlare || padFlare,
       shieldBurst: this.pendingShield || this.touch.shieldBurst,
