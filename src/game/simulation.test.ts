@@ -937,7 +937,7 @@ test('kill chain multiplies score by +50% per link up to x3', () => {
   assert.deepEqual(computeKillChain(200, 3), { multiplier: 2, bonus: 200, total: 400 });
   assert.deepEqual(computeKillChain(200, 5), { multiplier: 3, bonus: 400, total: 600 });
   assert.deepEqual(computeKillChain(200, 9), { multiplier: 3, bonus: 400, total: 600 });
-  assert.equal(KILL_CHAIN_WINDOW_SEC, 4);
+  assert.ok(KILL_CHAIN_WINDOW_SEC >= 5, 'The chain window must be long enough to chain kills in a wave');
 });
 
 test('all five campaign operations enforce objective graphs, bossSpawned safety, and failure states', () => {

@@ -100,7 +100,7 @@ export function computeFormationOffset(
   };
 }
 
-export const KILL_CHAIN_WINDOW_SEC = 4.0;
+export const KILL_CHAIN_WINDOW_SEC = 6.0;
 export const KILL_CHAIN_STEP = 0.5;
 export const KILL_CHAIN_MAX_MULT = 3.0;
 

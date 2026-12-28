@@ -328,8 +328,8 @@ export function stepFlightPhysics(
   const canAfterburn = state.fuel > 1.5;
   const afterburnerActive = (input.afterburner || nextThrottle > 1.01) && canAfterburn && !input.brake;
   const nextFuel = afterburnerActive
-    ? Math.max(0, state.fuel - 9.2 * safeDt)
-    : Math.min(100, state.fuel + 5.6 * safeDt);
+    ? Math.max(0, state.fuel - 7.0 * safeDt)
+    : Math.min(100, state.fuel + 8.0 * safeDt);
 
   // Air density & relative air velocity (accounting for wind shear)
   const rho = computeAirDensity(state.position.y, weather.airDensityMult);

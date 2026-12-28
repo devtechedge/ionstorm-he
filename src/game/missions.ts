@@ -105,8 +105,8 @@ export const MISSIONS: MissionDef[] = [
       },
     ],
     medalThresholds: {
-      silverScore: 2800,
-      goldScore: 4200,
+      silverScore: 3200,
+      goldScore: 4800,
       parTimeSec: 240,
     },
     unlockReward: 'vector_nozzles',
@@ -203,8 +203,8 @@ export const MISSIONS: MissionDef[] = [
       },
     ],
     medalThresholds: {
-      silverScore: 3600,
-      goldScore: 5400,
+      silverScore: 4000,
+      goldScore: 6000,
       parTimeSec: 280,
     },
     unlockReward: 'ion_overclock',
@@ -292,8 +292,8 @@ export const MISSIONS: MissionDef[] = [
       },
     ],
     medalThresholds: {
-      silverScore: 4000,
-      goldScore: 6000,
+      silverScore: 4600,
+      goldScore: 6800,
       parTimeSec: 300,
     },
     unlockReward: 'dual_seeker',
@@ -375,8 +375,8 @@ export const MISSIONS: MissionDef[] = [
       },
     ],
     medalThresholds: {
-      silverScore: 5200,
-      goldScore: 7600,
+      silverScore: 5800,
+      goldScore: 8400,
       parTimeSec: 330,
     },
     unlockReward: 'vx9_apex_livery',
