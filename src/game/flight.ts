@@ -389,7 +389,7 @@ export function stepFlightPhysics(
   const dampRoll = 1 - Math.exp(-(params.angularDamping / params.rollInertia) * safeDt);
 
   let wx = state.angularVelocity.x + (targetPitchRate - state.angularVelocity.x) * dampPitch;
-  let wy = state.angularVelocity.y + (targetYawRate - state.angularVelocity.y) * dampYaw;
+  const wy = state.angularVelocity.y + (targetYawRate - state.angularVelocity.y) * dampYaw;
   let wz = state.angularVelocity.z + (targetRollRate - state.angularVelocity.z) * dampRoll;
 
   // Deterministic aerodynamic stall/overspeed/turbulence buffet torques

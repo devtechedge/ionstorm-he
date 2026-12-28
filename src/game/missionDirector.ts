@@ -195,7 +195,7 @@ export function sampleWeather(
   simTime: number
 ): WeatherSample {
   let windX = 0;
-  let windY = 0;
+  const windY = 0;
   let windZ = 0;
   let turbMag = 0;
   let visMult = 1.0;
