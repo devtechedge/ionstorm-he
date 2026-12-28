@@ -36,15 +36,15 @@ export const DEFAULT_FLIGHT_PARAMS: FlightParams = {
   cruiseSpeed: 142,
   minAltitude: 85,
   maxAltitude: 2450,
-  pitchRate: 2.05,
-  rollRate: 3.4,
-  yawRate: 1.0,
-  angularDamping: 6.4,
+  pitchRate: 1.45,
+  rollRate: 2.9,
+  yawRate: 0.9,
+  angularDamping: 8.0,
   pitchInertia: 1.0,
   rollInertia: 0.72,
   yawInertia: 1.35,
-  maxG: 16.0,
-  minG: -6.0,
+  maxG: 13.5,
+  minG: -5.0,
   arenaRadius: 3400,
 };
 
@@ -365,20 +365,21 @@ export function stepFlightPhysics(
   // Signed bank angle: 0 = wings level, negative = right bank, +-PI = inverted.
   const bankAngle = Math.atan2(right.y, up.y);
   if (assists.autoLevel) {
-    // Assisted banking: the roll stick selects a bank angle (up to ~78 deg) that is held while
+    // Assisted banking: the roll stick selects a bank angle (up to ~72 deg) that is held while
     // pressed and leveled smoothly when released, always by the shortest arc (the old auto-level
     // added roll in the wrong direction and stalled inverted past the knife edge).
-    const targetBank = -rollInput * 1.36;
-    const maxRollRate = params.rollRate * authority * 1.3;
-    targetRollRate = clamp((targetBank - bankAngle) * 5.2, -maxRollRate, maxRollRate);
+    const targetBank = -rollInput * 1.26;
+    const maxRollRate = params.rollRate * authority * 1.15;
+    targetRollRate = clamp((targetBank - bankAngle) * 3.8, -maxRollRate, maxRollRate);
   }
 
-  // Coordinated turn: banking gracefully induces yaw around world Y axis
+  // Coordinated turn: a moderate bank-to-yaw assist nudges the nose around the turn; most of the
+  // turn still comes from banking and pulling, so holding a bank alone does not swing wildly.
   let worldTurnRate = 0;
   if (assists.coordinatedTurn) {
     const bankSin = clamp(-right.y, -0.95, 0.95);
     const speedTerm = clamp(params.cruiseSpeed / Math.max(airspeedBefore, 48), 0.48, 1.25);
-    worldTurnRate = -bankSin * 0.88 * (0.55 + 0.45 * speedTerm);
+    worldTurnRate = -bankSin * 0.5 * (0.55 + 0.45 * speedTerm);
   }
 
   // Fly-by-wire angle-of-attack limiter (stall protection assist): soften the pitch command as

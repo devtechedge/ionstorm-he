@@ -24,6 +24,12 @@ export class FlightInputHub {
   private mouseFire = false;
   private prevPadMissile = false;
   private throttleValue = 0.68;
+  // Virtual-stick mouse steering axes (-1..1; x right = roll right, y up = pitch up)
+  private mouseAxes = { x: 0, y: 0 };
+  // Smoothed keyboard axes so digital keys ramp like a stick instead of snapping to full deflection
+  private kbdRoll = 0;
+  private kbdPitch = 0;
+  private kbdYaw = 0;
   private pendingCycleTarget = false;
   private pendingFlare = false;
   private pendingShield = false;
@@ -121,6 +127,12 @@ export class FlightInputHub {
     if (fireMissile) this.pendingMissile = true;
   }
 
+  /** Virtual-stick steering: pointer offset from the screen centre, each axis in -1..1. */
+  public setMouseAxes(x: number, y: number): void {
+    this.mouseAxes.x = clamp(x, -1, 1);
+    this.mouseAxes.y = clamp(y, -1, 1);
+  }
+
   public triggerOneShot(action: 'missile' | 'ion' | 'flare' | 'shield' | 'cycle'): void {
     if (action === 'missile') this.pendingMissile = true;
     if (action === 'ion') this.pendingIon = true;
@@ -174,6 +186,11 @@ export class FlightInputHub {
     this.keys.clear();
     this.mouseFire = false;
     this.prevPadMissile = false;
+    this.mouseAxes.x = 0;
+    this.mouseAxes.y = 0;
+    this.kbdRoll = 0;
+    this.kbdPitch = 0;
+    this.kbdYaw = 0;
     this.pendingCycleTarget = false;
     this.pendingFlare = false;
     this.pendingShield = false;
@@ -195,17 +212,35 @@ export class FlightInputHub {
   public sample(settings: ControlSettings, dt: number): InputFrame {
     this.setGyroActive(settings.gyroEnabled);
 
-    // Keyboard axes
-    let roll = 0;
-    let pitch = 0;
-    let yaw = 0;
+    // Keyboard axes: target deflection from held keys, then a short attack ramp (about 0.2 s
+    // time constant) and a quicker release so a tap gives a small, controllable correction.
+    let keyRoll = 0;
+    let keyPitch = 0;
+    let keyYaw = 0;
 
-    if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) roll -= 1;
-    if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) roll += 1;
-    if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) pitch += 1;
-    if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) pitch -= 1;
-    if (this.keys.has('KeyZ')) yaw -= 1;
-    if (this.keys.has('KeyX')) yaw += 1;
+    if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) keyRoll -= 1;
+    if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) keyRoll += 1;
+    if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) keyPitch += 1;
+    if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) keyPitch -= 1;
+    if (this.keys.has('KeyZ')) keyYaw -= 1;
+    if (this.keys.has('KeyX')) keyYaw += 1;
+
+    const rampRoll = 1 - Math.exp(-Math.max(dt, 0.001) / (keyRoll === 0 ? 0.08 : 0.2));
+    const rampPitch = 1 - Math.exp(-Math.max(dt, 0.001) / (keyPitch === 0 ? 0.08 : 0.2));
+    const rampYaw = 1 - Math.exp(-Math.max(dt, 0.001) / (keyYaw === 0 ? 0.08 : 0.2));
+    this.kbdRoll += (keyRoll - this.kbdRoll) * rampRoll;
+    this.kbdPitch += (keyPitch - this.kbdPitch) * rampPitch;
+    this.kbdYaw += (keyYaw - this.kbdYaw) * rampYaw;
+
+    let roll = this.kbdRoll;
+    let pitch = this.kbdPitch;
+    let yaw = this.kbdYaw;
+
+    // Mouse virtual stick: pointer position relative to the screen centre steers the jet
+    if (settings.mouseSteer) {
+      roll += applyDeadZone(this.mouseAxes.x, settings.deadZone);
+      pitch += applyDeadZone(this.mouseAxes.y, settings.deadZone);
+    }
 
     // Keyboard throttle adjustment
     if (this.keys.has('Equal') || this.keys.has('NumpadAdd') || this.keys.has('KeyR')) {

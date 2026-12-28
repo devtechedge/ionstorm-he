@@ -215,8 +215,8 @@ test('assisted banking holds a bank angle and auto-levels back to wings level', 
 
   // From an inverted attitude auto-level must still recover (old formula rolled away and stuck)
   let inverted = createInitialAircraftState(580, 220);
-  // Roll to inverted with raw rate (auto-level disabled), then enable it
-  for (let i = 0; i < 120; i++) {
+  // Roll to past the knife edge with the raw rate (auto-level disabled), then enable it
+  for (let i = 0; i < 240 && !(inverted.rollDeg < -120 || inverted.rollDeg > 120); i++) {
     inverted = stepFlightPhysics(inverted, { ...neutralInput, throttle: 1.0, roll: 1 }, { ...defaultAssists, autoLevel: false }, DEFAULT_FLIGHT_PARAMS, 1 / 60);
   }
   assert.ok(inverted.rollDeg < -120 || inverted.rollDeg > 120, `Expected inverted attitude after a long roll, got ${inverted.rollDeg.toFixed(0)}`);

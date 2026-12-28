@@ -614,6 +614,8 @@ export interface ControlSettings {
   controlOpacity: number; // 0.45..1.0
   handedness: 'right' | 'left';
   invertPitch: boolean;
+  /** Pointer position relative to the screen centre steers the jet (virtual stick). */
+  mouseSteer: boolean;
   coordinatedTurn: boolean;
   autoLevel: boolean;
   aimAssist: boolean;

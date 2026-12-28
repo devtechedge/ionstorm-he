@@ -199,6 +199,31 @@ export function IonstormApp() {
     engineRef.current?.syncProfile(profile);
   }, [profile]);
 
+  // Virtual-stick mouse steering: pointer offset from the screen centre steers the jet while
+  // flying (cursor at the reticle = neutral); zeroed whenever flight is not active.
+  useEffect(() => {
+    if (gameState !== 'playing') {
+      engineRef.current?.input.setMouseAxes(0, 0);
+      return;
+    }
+    const onMove = (e: MouseEvent) => {
+      const reach = Math.min(window.innerWidth, window.innerHeight) * 0.38;
+      const nx = (e.clientX - window.innerWidth / 2) / reach;
+      const ny = (window.innerHeight / 2 - e.clientY) / reach;
+      engineRef.current?.input.setMouseAxes(nx, ny);
+    };
+    const release = () => engineRef.current?.input.setMouseAxes(0, 0);
+    window.addEventListener('mousemove', onMove);
+    document.addEventListener('mouseleave', release);
+    window.addEventListener('blur', release);
+    return () => {
+      window.removeEventListener('mousemove', onMove);
+      document.removeEventListener('mouseleave', release);
+      window.removeEventListener('blur', release);
+      engineRef.current?.input.setMouseAxes(0, 0);
+    };
+  }, [gameState]);
+
   // Release held mouse buttons on mouseup anywhere in the window or when focus leaves,
   // so releasing over the HUD or outside the canvas cannot leave the cannon firing.
   useEffect(() => {
@@ -360,7 +385,7 @@ export function IonstormApp() {
           {/* Flat borderless inline control hint */}
           <div className="px-2 pb-1 text-center font-mono-hud text-[10px] leading-relaxed text-slate-200/85 hud-text-shadow sm:px-8 sm:text-left sm:text-[11px]">
             <span className="hidden sm:inline">
-              WASD / Arrows Fly · Space Cannon · E Missile · Q Ion · F Flares · T Target · V Camera · Esc Pause
+              Mouse steers · WASD / Arrows Fly · Space Cannon · E Missile · Q Ion · F Flares · T Target · V Camera · Esc Pause
             </span>
             <span className="sm:hidden">
               Touch flight controls active in landscape · Rotate for combat

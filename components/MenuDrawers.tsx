@@ -425,6 +425,7 @@ export function MenuDrawers({
                 <div className="grid grid-cols-2 gap-2 text-xs">
                   {(
                     [
+                      ['mouseSteer', 'Mouse Steering'],
                       ['coordinatedTurn', 'Coordinated Turn'],
                       ['autoLevel', 'Auto-Level'],
                       ['aimAssist', 'Aim Assist'],
