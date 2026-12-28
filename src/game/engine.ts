@@ -5,8 +5,10 @@ import { SoundEngine } from './audio';
 import {
   applyDirectionalDamage,
   checkOrientedGateCrossing,
+  findNearestLiveComponentWithin,
   getComponentWorldPosition,
   segmentPointDistanceSq,
+  splitComponentAndHullDamage,
   testSweptComponentHit,
 } from './collision';
 import { buildMissionEnvironment, MOOD_PALETTES, type BuiltEnvironment } from './environment';
@@ -1781,7 +1783,10 @@ export class IonstormEngine {
           if (e.isFriendly || e.koTimer > 0) continue;
           const d = Math.hypot(m.position.x - e.position.x, m.position.y - e.position.y, m.position.z - e.position.z);
           if (d <= e.radius + m.proximityRadius) {
-            this.damageEnemy(e, m.prevPosition, m.position, m.damage, 1.25, m.ownerId === 'player', true, null);
+            // Resolve the proximity blast against the nearest live sub-system so missiles can
+            // cripple Archon-IX generators and Guardian defense nodes, not only burn hull.
+            const comp = findNearestLiveComponentWithin(e, m.position, m.proximityRadius);
+            this.damageEnemy(e, m.prevPosition, m.position, m.damage, 1.25, m.ownerId === 'player', true, comp?.id ?? null);
             this.spawnBurst(m.position, 18, 0xf5a524, 150, 2.8);
             detonate = true;
             break;
@@ -1846,9 +1851,10 @@ export class IonstormEngine {
     const comp = hitComponentId
       ? e.components.find((c) => c.id === hitComponentId && !c.destroyed)
       : testSweptComponentHit(fromPos, hitPos, 8, e);
+    const split = splitComponentAndHullDamage(rawDamage, Boolean(comp));
     if (comp) {
       const worldComp = getComponentWorldPosition(e.position, e.quaternion, comp.offset);
-      comp.hp = Math.max(0, comp.hp - rawDamage * 0.9);
+      comp.hp = Math.max(0, comp.hp - split.componentDamage);
       this.spawnBurst(worldComp, 7, 0xf59e0b, 95, 1.8);
       if (comp.hp <= 0) {
         comp.destroyed = true;
@@ -1878,7 +1884,7 @@ export class IonstormEngine {
         forward: getAircraftForward(e.quaternion),
       },
       fromPos,
-      rawDamage,
+      split.hullDamage,
       shieldMult
     );
     e.hp = Math.max(0, e.hp - res.hpDamage);

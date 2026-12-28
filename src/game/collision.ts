@@ -165,6 +165,51 @@ export function testSweptComponentHit(
 }
 
 /**
+ * Finds the live sub-system whose spherical hit volume is closest to `point` while within
+ * `proximityRadius + comp.hitboxRadius`. Proximity-fused warheads detonate before reaching
+ * the exact hull silhouette, so this resolves the blast to the nearest generator or turret.
+ */
+export function findNearestLiveComponentWithin(
+  enemy: EnemyEntity,
+  point: Vec3,
+  proximityRadius: number
+): EnemyComponent | null {
+  let best: EnemyComponent | null = null;
+  let bestDist = Infinity;
+  for (let i = 0; i < enemy.components.length; i++) {
+    const comp = enemy.components[i];
+    if (comp.destroyed) continue;
+    const worldPos = getComponentWorldPosition(enemy.position, enemy.quaternion, comp.offset);
+    const d = Math.hypot(point.x - worldPos.x, point.y - worldPos.y, point.z - worldPos.z);
+    if (d <= proximityRadius + comp.hitboxRadius && d < bestDist) {
+      bestDist = d;
+      best = comp;
+    }
+  }
+  return best;
+}
+
+export const COMPONENT_DAMAGE_SCALE = 0.9;
+export const COMPONENT_HULL_BLEED_FRACTION = 0.4;
+
+/**
+ * Splits a hit absorbed by a sub-system between the component and the parent craft.
+ * A component hit deals 90% of the raw damage to the component and only 40% bleeds
+ * through to hull/shield, so destroying generators cannot be skipped by dumping
+ * damage into the boss hull alone.
+ */
+export function splitComponentAndHullDamage(
+  rawDamage: number,
+  absorbedByComponent: boolean
+): { componentDamage: number; hullDamage: number } {
+  if (!absorbedByComponent) return { componentDamage: 0, hullDamage: rawDamage };
+  return {
+    componentDamage: rawDamage * COMPONENT_DAMAGE_SCALE,
+    hullDamage: rawDamage * COMPONENT_HULL_BLEED_FRACTION,
+  };
+}
+
+/**
  * Oriented plane-crossing test for relay rings and extraction gates.
  * Verifies:
  *  1) Segment [prevPos, nextPos] crosses the gate plane.

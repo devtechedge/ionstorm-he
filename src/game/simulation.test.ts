@@ -14,9 +14,11 @@ import {
 import {
   applyDirectionalDamage,
   checkOrientedGateCrossing,
+  findNearestLiveComponentWithin,
   getComponentWorldPosition,
   intersectSegmentAABB,
   segmentPointDistanceSq,
+  splitComponentAndHullDamage,
   testSweptComponentHit,
   testSweptComponentOBBHit,
 } from './collision';
@@ -332,6 +334,44 @@ test('swept rotated component hit test follows boss quaternion orientation', () 
     boss
   );
   assert.equal(hit?.id, targetComp.id, 'Swept test should strike rotated component world position');
+});
+
+test('proximity-fused missiles resolve to the nearest live sub-system and bleed reduced hull damage', () => {
+  const boss = createEnemyEntity('b9', 'ARCHON-9', 'boss_archon', { x: 0, y: 700, z: 0 });
+  const gen = boss.components[0];
+  const genPos = getComponentWorldPosition(boss.position, boss.quaternion, gen.offset);
+
+  // Warhead detonating 24 m from the generator centre (inside 15 m proximity + 15 m hitbox)
+  const blastNearGen = { x: genPos.x, y: genPos.y, z: genPos.z + 24 };
+  assert.equal(
+    findNearestLiveComponentWithin(boss, blastNearGen, 15)?.id,
+    gen.id,
+    'Missile fuse inside proximity + hitbox radius must resolve to the generator'
+  );
+
+  // A blast 59 m from the boss centre (radius 44 + proximity 15) still reaches the side generator,
+  // which is what a head-on missile detonation near the hull looks like.
+  const headOnDetonation = { x: genPos.x, y: genPos.y, z: genPos.z + 59 - 34 };
+  assert.equal(findNearestLiveComponentWithin(boss, headOnDetonation, 15)?.id, gen.id);
+
+  // A blast at the boss centre resolves to the dorsal relay mounted 14 m above the spine
+  assert.equal(findNearestLiveComponentWithin(boss, boss.position, 15)?.id, `${boss.id}_core`);
+
+  // A blast 80 m below the hull is outside every sub-system's proximity + hitbox radius
+  assert.equal(
+    findNearestLiveComponentWithin(boss, { x: 0, y: boss.position.y - 80, z: 0 }, 15),
+    null
+  );
+
+  // Destroyed generators no longer absorb blasts
+  gen.destroyed = true;
+  assert.equal(findNearestLiveComponentWithin(boss, blastNearGen, 15), null);
+
+  // Damage split: component hits deal most damage to the sub-system and only bleed 40% to hull
+  const compHit = splitComponentAndHullDamage(100, true);
+  assert.ok(Math.abs(compHit.componentDamage - 90) < 1e-6);
+  assert.ok(Math.abs(compHit.hullDamage - 40) < 1e-6);
+  assert.deepEqual(splitComponentAndHullDamage(100, false), { componentDamage: 0, hullDamage: 100 });
 });
 
 test('oriented gate crossing enforces forward direction and aperture bounds', () => {
