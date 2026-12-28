@@ -414,12 +414,16 @@ export interface MissionRuntimeObjective extends ObjectiveDef {
 export interface HudProjection {
   id: string;
   label: string;
-  x: number; // 0..1 screen normalized
-  y: number; // 0..1 screen normalized
+  x: number; // 0..1 screen normalized (clamped to the frame edge when off-screen)
+  y: number; // 0..1 screen normalized (clamped to the frame edge when off-screen)
   leadX?: number;
   leadY?: number;
   leadVisible?: boolean;
   inFront: boolean;
+  /** True when the contact is outside the visible frame, in front of or behind the camera. */
+  offscreen?: boolean;
+  /** Screen-plane angle in degrees (0 = right, 90 = down) for the off-screen edge arrow. */
+  edgeAngleDeg?: number;
   distance: number;
   hpRatio: number;
   shieldRatio: number;

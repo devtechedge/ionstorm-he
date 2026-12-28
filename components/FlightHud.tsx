@@ -1,5 +1,6 @@
 'use client';
 
+import { Fragment } from 'react';
 import { Camera, Pause, RotateCcw, Volume2, VolumeX } from 'lucide-react';
 import type { CameraMode, HudSnapshot, WingmanCommand } from '@/src/game/types';
 
@@ -53,9 +54,7 @@ export function FlightHud({
 
       {/* World-projected target diamonds, active relay ring, and ballistic lead pip */}
       {hud.projections.map((p) => {
-        if (!p.inFront) return null;
         const isRing = p.archetype === 'relay_ring' || p.archetype === 'extraction_gate';
-        const showLabel = p.isSelected || isRing || p.distance < 480;
         const borderCol = p.friendly
           ? p.archetype === 'extraction_gate'
             ? 'border-amber-400'
@@ -65,6 +64,45 @@ export function FlightHud({
             : p.isSelected
               ? 'border-fuchsia-400'
               : 'border-fuchsia-400/60';
+
+        // Off-screen or behind-camera contacts collapse to a frame-edge arrow so the
+        // player always has a turn cue, not only the small radar.
+        if (!p.inFront || p.offscreen) {
+          const arrowFill = p.friendly
+            ? p.archetype === 'extraction_gate'
+              ? '#fbbf24'
+              : '#67e8f9'
+            : p.locked
+              ? '#fb7185'
+              : p.isSelected
+                ? '#e879f9'
+                : 'rgba(232, 121, 249, 0.72)';
+          return (
+            <div
+              key={p.id}
+              data-hud-edge={p.id}
+              style={{ left: `${p.x * 100}%`, top: `${p.y * 100}%` }}
+              className="fixed -translate-x-1/2 -translate-y-1/2"
+            >
+              <div
+                style={{ transform: `rotate(${p.edgeAngleDeg ?? 0}deg)` }}
+                className="flex h-7 w-7 items-center justify-center"
+                aria-hidden="true"
+              >
+                <svg width="16" height="16" viewBox="0 0 16 16">
+                  <path d="M3 2 L14 8 L3 14 Z" fill={arrowFill} stroke="#0b1729" strokeWidth="1" />
+                </svg>
+              </div>
+              {(p.isSelected || p.isObjective) && (
+                <div className="mt-0.5 whitespace-nowrap text-center font-mono-hud text-[9px] font-semibold text-white hud-text-shadow">
+                  {p.label} {p.distance}m
+                </div>
+              )}
+            </div>
+          );
+        }
+
+        const showLabel = p.isSelected || isRing || p.distance < 480;
         return (
           <div key={p.id}>
             <div
@@ -201,21 +239,37 @@ export function FlightHud({
         >
           <div className="absolute inset-2 rounded-full border border-cyan-300/20" />
           <span className="absolute left-1/2 top-1/2 h-1.5 w-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-cyan-200" />
-          {hud.radarContacts.map((c) => (
-            <span
-              key={c.id}
-              style={{ left: `${50 + c.dx * 44}%`, top: `${50 + c.dz * 44}%` }}
-              className={`absolute -translate-x-1/2 -translate-y-1/2 rounded-full ${
-                c.missile
-                  ? 'h-1.5 w-1.5 bg-amber-400'
-                  : c.friendly
-                    ? 'h-1.5 w-1.5 bg-cyan-300'
-                    : c.selected
-                      ? 'h-2 w-2 border border-white bg-fuchsia-400'
-                      : 'h-1.5 w-1.5 bg-fuchsia-500'
-              }`}
-            />
-          ))}
+          {hud.radarContacts.map((c) => {
+            const left = 50 + c.dx * 44;
+            const top = 50 + c.dz * 44;
+            return (
+              <Fragment key={c.id}>
+                <span
+                  style={{ left: `${left}%`, top: `${top}%` }}
+                  className={`absolute -translate-x-1/2 -translate-y-1/2 rounded-full ${
+                    c.missile
+                      ? 'h-1.5 w-1.5 bg-amber-400'
+                      : c.friendly
+                        ? 'h-1.5 w-1.5 bg-cyan-300'
+                        : c.selected
+                          ? 'h-2 w-2 border border-white bg-fuchsia-400'
+                          : 'h-1.5 w-1.5 bg-fuchsia-500'
+                  }`}
+                />
+                {!c.missile && c.dy !== 0 && (
+                  <span
+                    style={{ left: `${left}%`, top: `calc(${top}% ${c.dy > 0 ? '-' : '+'} 7px)` }}
+                    className={`pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 font-mono-hud text-[7px] leading-none ${
+                      c.friendly ? 'text-cyan-200' : 'text-amber-300'
+                    }`}
+                    aria-hidden="true"
+                  >
+                    {c.dy > 0 ? '▲' : '▼'}
+                  </span>
+                )}
+              </Fragment>
+            );
+          })}
         </button>
         {hud.structureAlert && (
           <div className="mt-1.5 max-w-[180px]">
@@ -433,26 +487,42 @@ export function FlightHud({
             <div className="absolute inset-y-0 left-1/2 w-px bg-cyan-300/15" />
             <div className="absolute inset-x-0 top-1/2 h-px bg-cyan-300/15" />
             <span className="absolute left-1/2 top-1/2 h-1.5 w-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-cyan-200" />
-            {hud.radarContacts.map((c) => (
-              <span
-                key={c.id}
-                style={{
-                  left: `${50 + c.dx * 44}%`,
-                  top: `${50 + c.dz * 44}%`,
-                }}
-                className={`absolute -translate-x-1/2 -translate-y-1/2 rounded-full ${
-                  c.missile
-                    ? 'h-1.5 w-1.5 bg-amber-400'
-                    : c.friendly
-                      ? 'h-2 w-2 bg-cyan-300'
-                      : c.boss
-                        ? 'h-2.5 w-2.5 border border-white bg-rose-500'
-                        : c.selected
-                          ? 'h-2 w-2 border border-white bg-fuchsia-400'
-                          : 'h-1.5 w-1.5 bg-fuchsia-500'
-                }`}
-              />
-            ))}
+            {hud.radarContacts.map((c) => {
+              const left = 50 + c.dx * 44;
+              const top = 50 + c.dz * 44;
+              return (
+                <Fragment key={c.id}>
+                  <span
+                    style={{
+                      left: `${left}%`,
+                      top: `${top}%`,
+                    }}
+                    className={`absolute -translate-x-1/2 -translate-y-1/2 rounded-full ${
+                      c.missile
+                        ? 'h-1.5 w-1.5 bg-amber-400'
+                        : c.friendly
+                          ? 'h-2 w-2 bg-cyan-300'
+                          : c.boss
+                            ? 'h-2.5 w-2.5 border border-white bg-rose-500'
+                            : c.selected
+                              ? 'h-2 w-2 border border-white bg-fuchsia-400'
+                              : 'h-1.5 w-1.5 bg-fuchsia-500'
+                    }`}
+                  />
+                  {!c.missile && c.dy !== 0 && (
+                    <span
+                      style={{ left: `${left}%`, top: `calc(${top}% ${c.dy > 0 ? '-' : '+'} 7px)` }}
+                      className={`pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 font-mono-hud text-[7px] leading-none ${
+                        c.friendly ? 'text-cyan-200' : 'text-amber-300'
+                      }`}
+                      aria-hidden="true"
+                    >
+                      {c.dy > 0 ? '▲' : '▼'}
+                    </span>
+                  )}
+                </Fragment>
+              );
+            })}
           </button>
 
           <div className="flex flex-col gap-1 rounded border border-slate-500/40 bg-[#081221]/80 px-2.5 py-1.5 text-[10px]">

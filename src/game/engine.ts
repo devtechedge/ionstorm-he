@@ -29,6 +29,7 @@ import {
   vecDot,
   vecNormalize,
 } from './flight';
+import { computeScreenAnchor } from './hud';
 import { FlightInputHub } from './input';
 import {
   computeMissionScoreBonus,
@@ -96,6 +97,7 @@ import {
 } from './weapons';
 
 const FIXED_DT = 1 / 60;
+const HUD_EMIT_INTERVAL = 1 / 30;
 const MAX_PROJECTILES = 140;
 const MAX_MISSILES = 24;
 const MAX_FLARES = 20;
@@ -2492,6 +2494,25 @@ export class IonstormEngine {
       };
     };
 
+    // Maps any world position to a HUD marker: on-screen coordinates when visible, or an
+    // edge-of-frame anchor plus outward arrow angle for contacts outside the view.
+    const placeOnScreen = (
+      pos: Vec3,
+      proj: { x: number; y: number; inFront: boolean }
+    ): { x: number; y: number; offscreen: boolean; edgeAngleDeg: number } => {
+      const camDir = proj.inFront
+        ? null
+        : inverseRotateVecByQuat(
+            {
+              x: pos.x - this.camera.position.x,
+              y: pos.y - this.camera.position.y,
+              z: pos.z - this.camera.position.z,
+            },
+            this.camera.quaternion
+          );
+      return computeScreenAnchor(proj, camDir);
+    };
+
     for (const e of this.enemies) {
       if (e.koTimer > 0) continue;
       if (e.cloakActive && e.archetype === 'phantom') continue;
@@ -2521,6 +2542,7 @@ export class IonstormEngine {
       });
 
       const proj = projectVec(e.position);
+      const placed = placeOnScreen(e.position, proj);
       const isSelected = e.id === this.selectedTargetId;
       let leadX: number | undefined;
       let leadY: number | undefined;
@@ -2544,8 +2566,10 @@ export class IonstormEngine {
       projections.push({
         id: e.id,
         label: e.callsign,
-        x: clamp(proj.x, 0.05, 0.95),
-        y: clamp(proj.y, 0.08, 0.92),
+        x: placed.x,
+        y: placed.y,
+        offscreen: placed.offscreen,
+        edgeAngleDeg: placed.edgeAngleDeg,
         leadX,
         leadY,
         leadVisible,
@@ -2579,11 +2603,14 @@ export class IonstormEngine {
         st.position.z - this.aircraft.position.z
       );
       const proj = projectVec(st.position);
+      const placed = placeOnScreen(st.position, proj);
       projections.push({
         id: st.id,
         label: st.kind === 'relay_ring' ? 'RING' : st.kind === 'extraction_gate' ? 'EXTRACT' : st.name,
-        x: clamp(proj.x, 0.05, 0.95),
-        y: clamp(proj.y, 0.08, 0.92),
+        x: placed.x,
+        y: placed.y,
+        offscreen: placed.offscreen,
+        edgeAngleDeg: placed.edgeAngleDeg,
         inFront: proj.inFront,
         distance: Math.round(dist),
         hpRatio: clamp(st.hp / Math.max(1, st.maxHp), 0, 1),
@@ -2908,7 +2935,7 @@ export class IonstormEngine {
       this.renderer.render(this.scene, this.camera);
 
       this.hudEmitTimer += rawDt;
-      if (this.mode === 'playing' && this.hudEmitTimer >= 0.095) {
+      if (this.mode === 'playing' && this.hudEmitTimer >= HUD_EMIT_INTERVAL) {
         this.hudEmitTimer = 0;
         this.emitHud();
       }
