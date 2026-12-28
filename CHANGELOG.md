@@ -2,6 +2,27 @@
 
 All notable changes to **IONSTORM: SKYFRONT** are documented in this file.
 
+## [0.5.0] - OVERDRIVE V
+
+### Added
+- **OP-05 Gauntlet survival operation**: twelve kill-triggered waves and 43 hostiles escalating from scout probes to twin Bastion Guardians, with ion clouds, lightning cells and its own medal thresholds and unlock reward.
+- **Arcade kill chain, popups and shockwaves**: every kill inside a 6 second window adds +50% to the score multiplier (up to x3), with floating score popups, SHIELD DOWN and component-kill callouts, expanding shockwave rings on kills, component breaks and boss phase shifts, a wave counter, an afterburner speed vignette and a high-speed indicator.
+- **Adaptive procedural score (`src/game/audio.ts`)**: a 16th-note Web Audio sequencer runs a four-bar A-minor progression (kick, snare, hats, octave bass, arpeggio, pad) whose tempo (94 to 124 bpm) and layers follow combat intensity; noise bursts reuse one shared audio buffer.
+- **Richer wave rosters**: Redline (14 hostiles), Cloudbreak (16), Ion Divide (12 plus the harvester) and Black Zenith (8 escorts plus timed waves) with rebalanced medal thresholds, duration labels and a test asserting every kill target and wave trigger is reachable from a mission's own waves.
+- **Local playtest handle (`?debug=1`)**: exposes the engine on `window.__ionstorm` so scripted QA can read flight state and drive inputs.
+
+### Fixed
+- **Auto-level rolled the wrong way**: releasing the roll stick added roll in the wrong direction, rolling into a knife edge and sticking inverted past 90 degrees. The roll stick now selects a held bank angle (up to 78 degrees) that levels along the shortest arc when released.
+- **Banked pulls collapsed into deep stall**: a full pull rotated the nose far past critical angle of attack so lift dropped away. A fly-by-wire AoA limiter holds the wing near CLmax inside a 16 G limit, giving 30-40 deg/s sustained turns.
+- **Throttle and afterburner had no effect on speed**: the old speed clamp capped every throttle setting at 305 m/s. Thrust and drag are now balanced so level speed tracks throttle (about 220 / 262 / 290 m/s for cruise / military / afterburner).
+- **Arena turnback never turned back**: the soft perimeter had an inverted sign and produced zero bias when flying straight out, so the jet left the arena and stalled kilometres away. It now rotates airframe and velocity back toward the centre at a rate that grows outside the 3400 m radius.
+- **Compass heading was mirrored**: turning right decreased the heading readout. Heading now follows the compass and RWR convention (north 0, east 90).
+- **Enemy fighters stalled themselves at minSpeed**: their nose outran the velocity vector through turns, pegging AoA and stall drag. A fly-by-wire AoA limiter and an energy governor keep them in the fight.
+- **Enemy guns missed almost everything**: lead used a flat distance / speed estimate clamped at 1.5 s. Fire is now gated on a solved quadratic intercept inside a close-range cone with track-quality lead, and enemy projectile damage with 3/4/5 simultaneous attackers keeps pressure on the player; shield regen is slower (4.2/s after 4 s).
+- **Player aim assist used the wrong muzzle speed** (so shots landed short of the lead pip) and only helped inside a 10 degree cone; it now matches the HUD lead pip, widens to 17 degrees, cannon rounds are larger and missile lock is faster (0.85 s).
+- **Gun accuracy counted missile hits** in the debrief; accuracy now counts cannon and ion rounds only.
+- **Enemy speeds and turn rates matched the reworked player envelope** (scouts 212 m/s, interceptors 258, phantoms 280, guardians 128, Archon-IX 168).
+
 ## [0.4.0] - OVERDRIVE IV
 
 ### Added
