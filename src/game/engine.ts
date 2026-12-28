@@ -91,7 +91,7 @@ import type {
 } from './types';
 import {
   buildRwrThreats,
-  computeGunLeadTime,
+  computeGunInterceptTime,
   computeLeadPoint,
   createInitialWeaponState,
   stepMissileGuidance,
@@ -1088,7 +1088,7 @@ export class IonstormEngine {
     slot.prevLosDir = null;
     slot.spoofedByFlareId = null;
     slot.checkedFlareIds = [];
-    slot.damage = friendly ? WEAPON_SPECS.missile.damage : 24;
+    slot.damage = friendly ? WEAPON_SPECS.missile.damage : 30;
     slot.life = 0;
     slot.maxLife = friendly ? WEAPON_SPECS.missile.maxLife : 5.4;
     slot.seekerRange = friendly ? WEAPON_SPECS.missile.seekerRange : 1450;
@@ -1290,7 +1290,7 @@ export class IonstormEngine {
     if (this.weapons.shieldBurstActiveTimer > 0) {
       this.vitals.shield = Math.min(this.vitals.maxShield, this.vitals.shield + WEAPON_SPECS.shieldBurst.regenPerSec * dt);
     } else if (this.vitals.shieldRegenDelay <= 0 && this.vitals.shield < this.vitals.maxShield) {
-      this.vitals.shield = Math.min(this.vitals.maxShield, this.vitals.shield + 6.5 * dt);
+      this.vitals.shield = Math.min(this.vitals.maxShield, this.vitals.shield + 4.2 * dt);
     }
 
     // Update weapons (with ion interference penalty)
@@ -1330,15 +1330,17 @@ export class IonstormEngine {
         z: this.aircraft.position.z + fwd.z * 8 + right.z * side,
       };
       let shotDir = { ...fwd };
-      // Subtle optional aim magnetism inside narrow nose cone
+      // The round's real world speed is muzzle speed plus the jet's own forward speed; the HUD
+      // lead pip already uses it, so the aim assist must use the same value or shots land short.
+      const sp = WEAPON_SPECS.cannon.muzzleSpeed + this.aircraft.airspeed * 0.45;
+      // Subtle optional aim magnetism inside a forgiving nose cone
       if (this.profile.settings.aimAssist && selectedEnemy && !selectedEnemy.cloakActive) {
-        const lead = computeLeadPoint(muzzlePos, selectedEnemy.position, selectedEnemy.velocity, WEAPON_SPECS.cannon.muzzleSpeed, 1.8);
+        const lead = computeLeadPoint(muzzlePos, selectedEnemy.position, selectedEnemy.velocity, sp, 2.0);
         const toLead = vecNormalize({ x: lead.x - muzzlePos.x, y: lead.y - muzzlePos.y, z: lead.z - muzzlePos.z });
-        if (vecDot(fwd, toLead) > 0.986) {
+        if (vecDot(fwd, toLead) > 0.955) {
           shotDir = toLead;
         }
       }
-      const sp = WEAPON_SPECS.cannon.muzzleSpeed + this.aircraft.airspeed * 0.45;
       const spread = WEAPON_SPECS.cannon.spreadRad;
       const up = getAircraftUp(this.aircraft.quaternion);
       const jx = (this.rng() - 0.5) * spread;
@@ -1503,7 +1505,7 @@ export class IonstormEngine {
     this.updateStructures(dt);
 
     // Update AI & enemy attack token pool
-    const maxTokens = this.profile.settings.difficulty === 'apex' ? 4 : this.profile.settings.difficulty === 'ace' ? 3 : 2;
+    const maxTokens = this.profile.settings.difficulty === 'apex' ? 5 : this.profile.settings.difficulty === 'ace' ? 4 : 3;
     assignAttackTokens(this.enemies, maxTokens);
 
     const alivePlatform = this.structures.find((s) => s.kind === 'platform' && !s.destroyed);
@@ -1601,8 +1603,8 @@ export class IonstormEngine {
       if (decision.fireProjectile) {
         const spec = ENEMY_SPECS[e.archetype];
         const distToAim = Math.hypot(targetPos.x - e.position.x, targetPos.y - e.position.y, targetPos.z - e.position.z);
-        // Lead by actual time of flight (scaled by track quality) instead of a fixed quarter second.
-        const leadTime = computeGunLeadTime(distToAim, spec.projectileSpeed, e.trackQuality);
+        // Lead by the solved intercept time (scaled by track quality) instead of a fixed quarter second.
+        const leadTime = computeGunInterceptTime(e.position, targetPos, targetVel, spec.projectileSpeed, e.trackQuality);
         const aimPos = {
           x: targetPos.x + targetVel.x * leadTime,
           y: targetPos.y + targetVel.y * leadTime,
@@ -2060,7 +2062,8 @@ export class IonstormEngine {
       this.spawnBurst(hitPos, 3, 0x38e8ff, 65, 1.2);
     }
     if (fromPlayer) {
-      this.shotsHit++;
+      // Gun accuracy counts cannon and ion rounds only; missile hits are tracked as missile kills
+      if (!fromMissile) this.shotsHit++;
       this.hitMarkerTimer = 0.14;
       this.audio.playHit(res.shieldDamage > 0);
       if (fromMissile) {
@@ -2111,7 +2114,7 @@ export class IonstormEngine {
       this.vitals.hull = Math.max(0, this.vitals.hull - remaining);
       this.damageTaken += remaining;
     }
-    this.vitals.shieldRegenDelay = 3.2;
+    this.vitals.shieldRegenDelay = 4.0;
     if (triggerFeedback) {
       this.vitals.damageFlashTimer = 0.28;
       this.vitals.damageDirection = {

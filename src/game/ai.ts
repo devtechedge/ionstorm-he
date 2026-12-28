@@ -25,6 +25,7 @@ import type {
   Vec3,
   WingmanCommand,
 } from './types';
+import { computeGunInterceptTime } from './weapons';
 
 export interface ArchetypeSpec {
   name: string;
@@ -83,7 +84,7 @@ export const ENEMY_SPECS: Record<EnemyArchetype, ArchetypeSpec> = {
     fireCooldown: 2.1,
     missileCooldown: 99,
     flareCount: 1,
-    projectileDamage: 5,
+    projectileDamage: 7,
     projectileSpeed: 320,
     projectileKind: 'enemy_bolt',
   },
@@ -112,7 +113,7 @@ export const ENEMY_SPECS: Record<EnemyArchetype, ArchetypeSpec> = {
     fireCooldown: 1.32,
     missileCooldown: 13.5,
     flareCount: 2,
-    projectileDamage: 8,
+    projectileDamage: 11,
     projectileSpeed: 360,
     projectileKind: 'enemy_bolt',
   },
@@ -141,7 +142,7 @@ export const ENEMY_SPECS: Record<EnemyArchetype, ArchetypeSpec> = {
     fireCooldown: 2.65,
     missileCooldown: 11.5,
     flareCount: 1,
-    projectileDamage: 16,
+    projectileDamage: 20,
     projectileSpeed: 430,
     projectileKind: 'enemy_lance',
   },
@@ -170,7 +171,7 @@ export const ENEMY_SPECS: Record<EnemyArchetype, ArchetypeSpec> = {
     fireCooldown: 1.6,
     missileCooldown: 10.5,
     flareCount: 2,
-    projectileDamage: 10,
+    projectileDamage: 13,
     projectileSpeed: 375,
     projectileKind: 'enemy_bolt',
   },
@@ -199,7 +200,7 @@ export const ENEMY_SPECS: Record<EnemyArchetype, ArchetypeSpec> = {
     fireCooldown: 1.85,
     missileCooldown: 9.8,
     flareCount: 3,
-    projectileDamage: 12,
+    projectileDamage: 15,
     projectileSpeed: 400,
     projectileKind: 'enemy_lance',
     supportsCloak: true,
@@ -229,7 +230,7 @@ export const ENEMY_SPECS: Record<EnemyArchetype, ArchetypeSpec> = {
     fireCooldown: 1.8,
     missileCooldown: 9.2,
     flareCount: 2,
-    projectileDamage: 13,
+    projectileDamage: 17,
     projectileSpeed: 330,
     projectileKind: 'enemy_bolt',
   },
@@ -258,7 +259,7 @@ export const ENEMY_SPECS: Record<EnemyArchetype, ArchetypeSpec> = {
     fireCooldown: 1.12,
     missileCooldown: 7.8,
     flareCount: 4,
-    projectileDamage: 16,
+    projectileDamage: 20,
     projectileSpeed: 375,
     projectileKind: 'boss_orb',
   },
@@ -900,7 +901,15 @@ export function stepEnemyAI(
     if (axisLen > 1e-4) {
       const axis = { x: axisRaw.x / axisLen, y: axisRaw.y / axisLen, z: axisRaw.z / axisLen };
       const phaseBoost = enemy.archetype === 'boss_archon' && enemy.bossPhase === 3 ? 1.25 : 1.0;
-      const desiredRate = Math.min(angle / Math.max(dt, 0.001), enemy.turnRate * phaseBoost * controlAuthority * stallTurnPenalty);
+      // Fly-by-wire AoA limiter: when a turn would rotate the nose further away from the velocity
+      // vector, cap the rate so the wing stays below critical AoA. Without this the nose outruns
+      // the flight path, AoA pegs at the clamp, stall drag collapses speed to minSpeed and the AI
+      // drifts far behind the fight.
+      const velDirNow = vecNormalize(enemy.velocity);
+      const towardVelAxis = vecCross(fwd, velDirNow);
+      const aoaNowDeg = (Math.acos(clamp(vecDot(fwd, velDirNow), -1, 1)) * 180) / Math.PI;
+      const rateScale = vecDot(axis, towardVelAxis) < 0 ? clamp((spec.stallAoADeg - 3.5 - aoaNowDeg) / 8, 0.08, 1) : 1;
+      const desiredRate = Math.min(angle / Math.max(dt, 0.001), enemy.turnRate * phaseBoost * controlAuthority * stallTurnPenalty) * rateScale;
       turnApplied = desiredRate * dt;
       enemy.quaternion = quatNormalize(quatMultiply(quatFromAxisAngle(axis, turnApplied), enemy.quaternion));
       enemy.angularVelocity = {
@@ -968,14 +977,18 @@ export function stepEnemyAI(
 
   // Lateral keel weathercock restoring force + thrust demand scaled by maneuver
   const sideForceMag = -qDynPre * spec.wingArea * 0.48 * sideslipRad;
-  const throttleCmd =
+  let throttleCmd =
     enemy.maneuver === 'missile_evade' || enemy.maneuver === 'break_turn' || enemy.maneuver === 'disengage'
       ? 1.18
       : enemy.maneuver === 'high_yo_yo' || enemy.maneuver === 'formation'
         ? 1.04
         : enemy.maneuver === 'lag_pursuit' && enemy.closureRate > 55
           ? 0.45
-          : 0.88;
+          : 1.0;
+  // Energy governor: rebuild speed after hard turns instead of lingering at minSpeed
+  if (enemy.speed < spec.maxSpeed * 0.8) {
+    throttleCmd = Math.max(throttleCmd, 1.18);
+  }
   const densityThrustFactor = clamp(0.68 + 0.32 * (rho / 1.225), 0.65, 1.05);
   const thrustMag = spec.maxThrust * throttleCmd * densityThrustFactor;
 
@@ -1038,12 +1051,25 @@ export function stepEnemyAI(
 
   // Telegraph & weapons firing logic
   const aimDot = vecDot(newFwd, toTarget);
+  // Gun firing gate: hold fire until the intercept point (real time of flight x track quality)
+  // sits inside a tight cone off the nose. Shooting whenever the target is merely in front
+  // wasted most rounds on long-range pot shots that could never connect.
+  const gunLeadTime = computeGunInterceptTime(enemy.position, targetPos, targetVel, spec.projectileSpeed, enemy.trackQuality);
+  const leadDir = vecNormalize({
+    x: targetPos.x + targetVel.x * gunLeadTime - enemy.position.x,
+    y: targetPos.y + targetVel.y * gunLeadTime - enemy.position.y,
+    z: targetPos.z + targetVel.z * gunLeadTime - enemy.position.z,
+  });
+  const leadDot = vecDot(newFwd, leadDir);
+  const isHeavyGunner = enemy.archetype === 'lance' || enemy.archetype === 'boss_archon' || enemy.archetype === 'guardian';
+  const fireRange = enemy.archetype === 'lance' ? 1300 : enemy.archetype === 'boss_archon' ? 1100 : enemy.archetype === 'guardian' ? 760 : 620;
   const canSeeTarget = enemy.isFriendly
     ? dist < 1450 && aimDot > 0.5 && options.wingmanCommand !== 'regroup'
     : enemy.hasAttackToken &&
       enemy.trackQuality > 0.2 &&
-      dist < (enemy.archetype === 'lance' ? 1500 : 1250) &&
-      aimDot > (enemy.archetype === 'boss_archon' || enemy.archetype === 'guardian' ? 0.35 : 0.7);
+      dist < fireRange &&
+      aimDot > 0.5 &&
+      leadDot > (isHeavyGunner ? 0.78 : 0.8);
 
   if (enemy.telegraphActive) {
     enemy.telegraphTimer -= dt;

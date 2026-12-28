@@ -25,7 +25,7 @@ export const WEAPON_SPECS = {
     coolRate: 0.25,
     overheatCoolRate: 0.19,
     maxLife: 2.0,
-    radius: 2.4,
+    radius: 3.0,
     spreadRad: 0.0085,
   },
   ion: {
@@ -47,7 +47,7 @@ export const WEAPON_SPECS = {
     damage: 82,
     seekerRange: 1700,
     seekerConeCos: Math.cos((24 * Math.PI) / 180),
-    lockTimeSec: 1.0,
+    lockTimeSec: 0.85,
     cooldownSec: 0.8,
     reloadSec: 9.2,
     maxLife: 6.4,
@@ -141,19 +141,23 @@ export function computeLeadPoint(
 }
 
 /**
- * Flight time an enemy gun should lead by: real distance / projectile speed, clamped, and
- * scaled down when sensor track quality is poor. A fixed lead time falls behind crossing
- * targets at long range and overshoots at knife range.
+ * Intercept time for an enemy gunner: solves the quadratic intercept for the target's current
+ * velocity (a crossing target needs far more lead than the flat distance / speed estimate:
+ * t = d / sqrt(c^2 - v^2)), clamps it and scales it by sensor track quality.
  */
-export function computeGunLeadTime(
-  distance: number,
+export function computeGunInterceptTime(
+  shooterPos: Vec3,
+  targetPos: Vec3,
+  targetVel: Vec3,
   projectileSpeed: number,
   trackQuality: number,
-  maxLeadSec = 1.5
+  maxLeadSec = 3.2
 ): number {
-  const timeOfFlight = clamp(distance / Math.max(projectileSpeed, 1), 0, maxLeadSec);
+  const lead = computeLeadPoint(shooterPos, targetPos, targetVel, projectileSpeed, maxLeadSec);
+  const d = Math.hypot(lead.x - shooterPos.x, lead.y - shooterPos.y, lead.z - shooterPos.z);
+  const timeOfFlight = clamp(d / Math.max(projectileSpeed, 1), 0, maxLeadSec);
   const quality = clamp(trackQuality, 0, 1);
-  return timeOfFlight * (0.55 + 0.45 * quality);
+  return timeOfFlight * (0.6 + 0.4 * quality);
 }
 
 /**

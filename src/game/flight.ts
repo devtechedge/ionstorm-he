@@ -250,7 +250,7 @@ export function createInitialAircraftState(
     angularVelocity: { x: 0, y: 0, z: 0 },
     airspeed: speed,
     altitude,
-    headingDeg: ((360 - (headingRad * 180) / Math.PI) % 360 + 360) % 360,
+    headingDeg: (((headingRad * 180) / Math.PI) % 360 + 360) % 360,
     pitchDeg: 0,
     rollDeg: 0,
     throttle: 0.68,
@@ -271,6 +271,31 @@ export function createInitialAircraftState(
     controlSurfaceRoll: 0,
     controlSurfaceYaw: 0,
   };
+}
+
+/**
+ * Soft arena turnback for the player: beyond `arenaRadius` the jet and its velocity vector are
+ * rotated around the world Y axis back toward the centre, at a rate that grows with how far
+ * outside it has flown. Compass heading is h = atan2(forward.x, -forward.z) (north 0, east
+ * +90) and a positive rotation about +Y decreases h, so a positive (right-hand) heading
+ * change needs `rotationSign = -1`. A heading pointing straight outward has no preferred side,
+ * so it commits to a right-hand turn and never flips at the antipode.
+ */
+export function computeArenaTurnback(
+  pos: Vec3,
+  forward: Vec3,
+  arenaRadius: number
+): { rotationSign: number; urgency: number; yawErrorRad: number } {
+  const horizDist = Math.hypot(pos.x, pos.z);
+  if (horizDist <= arenaRadius) return { rotationSign: 0, urgency: 0, yawErrorRad: 0 };
+  const urgency = clamp((horizDist - arenaRadius) / 480, 0, 1);
+  const centerHeading = Math.atan2(-pos.x, pos.z); // direction from the jet toward the centre
+  const heading = Math.atan2(forward.x, -forward.z);
+  let yawErrorRad = Math.atan2(Math.sin(centerHeading - heading), Math.cos(centerHeading - heading));
+  if (Math.abs(yawErrorRad) > Math.PI - 0.25) {
+    yawErrorRad = 0.9; // flying straight out: pick a right-hand turn
+  }
+  return { rotationSign: yawErrorRad >= 0 ? -1 : 1, urgency, yawErrorRad };
 }
 
 export function applyDeadZone(value: number, deadZone: number): number {
@@ -335,7 +360,7 @@ export function stepFlightPhysics(
   // Desired angular rates in local body frame
   let targetPitchRate = pitchInput * params.pitchRate * authority;
   let targetRollRate = -rollInput * params.rollRate * authority; // right bank -> negative Z rotation
-  let targetYawRate = -yawInput * params.yawRate * authority;
+  const targetYawRate = -yawInput * params.yawRate * authority;
 
   // Signed bank angle: 0 = wings level, negative = right bank, +-PI = inverted.
   const bankAngle = Math.atan2(right.y, up.y);
@@ -388,15 +413,8 @@ export function stepFlightPhysics(
     targetPitchRate -= urgency * 1.45;
   }
 
-  // Combat perimeter soft turnback
-  const horizDist = Math.hypot(state.position.x, state.position.z);
-  if (horizDist > params.arenaRadius) {
-    const toCenter = vecNormalize({ x: -state.position.x, y: 0, z: -state.position.z });
-    const crossY = forward.x * toCenter.z - forward.z * toCenter.x;
-    const edgeUrgency = clamp((horizDist - params.arenaRadius) / 480, 0, 1);
-    targetYawRate += clamp(crossY * -2.2 * edgeUrgency, -1.35, 1.35);
-    targetRollRate += clamp(crossY * -1.4 * edgeUrgency, -1.1, 1.1);
-  }
+  // Combat perimeter soft turnback is applied to the integrated state (quaternion + velocity)
+  // below, because rotating only the nose could not bring the flight path back in time.
 
   // Rotational inertia & aerodynamic damping (distinct per axis)
   const dampPitch = 1 - Math.exp(-(params.angularDamping / params.pitchInertia) * safeDt);
@@ -423,11 +441,11 @@ export function stepFlightPhysics(
   const qYaw = quatFromAxisAngle({ x: 0, y: 1, z: 0 }, wy * safeDt);
   const qRoll = quatFromAxisAngle({ x: 0, y: 0, z: 1 }, wz * safeDt);
   const localIntegrated = quatMultiply(quatMultiply(quatMultiply(state.quaternion, qYaw), qPitch), qRoll);
-  const nextQuat = quatNormalize(quatMultiply(qWorldTurn, localIntegrated));
+  let nextQuat = quatNormalize(quatMultiply(qWorldTurn, localIntegrated));
 
-  const nextFwd = getAircraftForward(nextQuat);
-  const nextUp = getAircraftUp(nextQuat);
-  const nextRight = getAircraftRight(nextQuat);
+  let nextFwd = getAircraftForward(nextQuat);
+  let nextUp = getAircraftUp(nextQuat);
+  let nextRight = getAircraftRight(nextQuat);
 
   // Decompose air-relative velocity into local body axes to compute AoA and sideslip
   const localAirVel = inverseRotateVecByQuat(airVel, nextQuat);
@@ -526,6 +544,23 @@ export function stepFlightPhysics(
     if (vy > 0) vy = 0;
   }
 
+  // Combat perimeter assist: beyond the arena radius, smoothly rotate both the airframe and its
+  // velocity vector around world Y back toward the centre.
+  const arenaTurn = computeArenaTurnback({ x: px, y: py, z: pz }, nextFwd, params.arenaRadius);
+  if (arenaTurn.urgency > 0) {
+    const turn = arenaTurn.rotationSign * 1.9 * arenaTurn.urgency * safeDt;
+    nextQuat = quatNormalize(quatMultiply(quatFromAxisAngle({ x: 0, y: 1, z: 0 }, turn), nextQuat));
+    const c = Math.cos(turn);
+    const s = Math.sin(turn);
+    const rvx = vx * c + vz * s;
+    const rvz = -vx * s + vz * c;
+    vx = rvx;
+    vz = rvz;
+    nextFwd = getAircraftForward(nextQuat);
+    nextUp = getAircraftUp(nextQuat);
+    nextRight = getAircraftRight(nextQuat);
+  }
+
   // Actual normal G-load experienced by pilot & airframe
   const dvx = (vx - state.velocity.x) / safeDt;
   const dvy = (vy - state.velocity.y) / safeDt + GRAVITY;
@@ -538,8 +573,8 @@ export function stepFlightPhysics(
   const stalling = clampedSpeed < params.stallSpeed || (Math.abs(aoaDeg) > params.stallAoADeg && clampedSpeed < params.cruiseSpeed * 0.95);
   const overspeed = clampedSpeed > params.overspeedThreshold;
 
-  // Telemetry angles
-  const headingRad = Math.atan2(-nextFwd.x, -nextFwd.z);
+  // Telemetry angles (compass heading: north 0, east 90 so turning right increases the readout)
+  const headingRad = Math.atan2(nextFwd.x, -nextFwd.z);
   const headingDeg = (((headingRad * 180) / Math.PI) % 360 + 360) % 360;
   const pitchDeg = (Math.asin(clamp(nextFwd.y, -1, 1)) * 180) / Math.PI;
   const rollDeg = (Math.atan2(nextRight.y, nextUp.y) * 180) / Math.PI;

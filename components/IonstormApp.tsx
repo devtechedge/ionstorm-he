@@ -164,6 +164,10 @@ export function IonstormApp() {
 
     // Support ?autostart=1 to jump directly into cockpit flight
     const params = new URLSearchParams(window.location.search);
+    // Optional local playtest handle (?debug=1) so scripted QA can read flight state and steer inputs
+    if (params.get('debug') === '1') {
+      Object.assign(window, { __ionstorm: engine });
+    }
     let autoStartTimer: number | null = null;
     if (params.get('autostart') === '1') {
       const mParam = params.get('mission');

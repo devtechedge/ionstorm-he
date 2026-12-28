@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   applyDeadZone,
   computeAirDensity,
+  computeArenaTurnback,
   computeDragCoefficient,
   computeLiftCoefficient,
   createInitialAircraftState,
@@ -23,7 +24,7 @@ import {
   testSweptComponentOBBHit,
 } from './collision';
 import {
-  computeGunLeadTime,
+  computeGunInterceptTime,
   computeLeadPoint,
   computeRwrBearingDeg,
   createInitialWeaponState,
@@ -203,8 +204,8 @@ test('assisted banking holds a bank angle and auto-levels back to wings level', 
     banked = stepFlightPhysics(banked, { ...neutralInput, throttle: 1.0, roll: 1 }, defaultAssists, DEFAULT_FLIGHT_PARAMS, 1 / 60);
   }
   assert.ok(Math.abs(banked.rollDeg) > 65 && Math.abs(banked.rollDeg) < 90, `Assisted bank should hold ~78 deg, got ${banked.rollDeg.toFixed(1)}`);
-  // Heading must swing right (flight path turns with the bank)
-  assert.ok(banked.headingDeg > 300 || banked.headingDeg < 5, `Holding right bank should turn right, heading=${banked.headingDeg.toFixed(0)}`);
+  // Heading must swing right: compass heading increases when turning right (north 0 -> east 90)
+  assert.ok(banked.headingDeg > 20 && banked.headingDeg < 140, `Holding right bank should turn right, heading=${banked.headingDeg.toFixed(0)}`);
 
   // Release the stick: auto-level returns to wings level instead of rolling inverted
   for (let i = 0; i < 150; i++) {
@@ -223,6 +224,48 @@ test('assisted banking holds a bank angle and auto-levels back to wings level', 
     inverted = stepFlightPhysics(inverted, { ...neutralInput, throttle: 1.0 }, defaultAssists, DEFAULT_FLIGHT_PARAMS, 1 / 60);
   }
   assert.ok(Math.abs(inverted.rollDeg) < 15, `Auto-level should recover from inverted, got ${inverted.rollDeg.toFixed(1)}`);
+});
+
+test('arena turnback steers a player flying straight out back toward the centre', () => {
+  // Flying directly north and outward from (0, -4000): zero cross product used to leave the jet
+  // flying straight out forever. It must now commit to a turn and come back inside the arena.
+  let outbound = createInitialAircraftState(650, 220, 0, { x: 0, y: 650, z: -4000 });
+  const startR = Math.hypot(outbound.position.x, outbound.position.z);
+  let maxR = startR;
+  for (let i = 0; i < 60 * 6; i++) {
+    outbound = stepFlightPhysics(outbound, { ...neutralInput, throttle: 0.9 }, defaultAssists, DEFAULT_FLIGHT_PARAMS, 1 / 60);
+    maxR = Math.max(maxR, Math.hypot(outbound.position.x, outbound.position.z));
+  }
+  const endR = Math.hypot(outbound.position.x, outbound.position.z);
+  assert.ok(endR < startR - 250, `Expected turnback toward centre, radius ${startR.toFixed(0)} -> ${endR.toFixed(0)}`);
+  assert.ok(maxR < startR + 500, `Turnback should start promptly, overshoot was ${(maxR - startR).toFixed(0)} m`);
+  assert.ok(outbound.airspeed > 140, `Turnback should not stall the jet, speed=${outbound.airspeed.toFixed(0)}`);
+
+  // Inside the perimeter there is no assist at all
+  const inside = computeArenaTurnback({ x: 100, y: 600, z: 100 }, { x: 0, y: 0, z: 1 }, DEFAULT_FLIGHT_PARAMS.arenaRadius);
+  assert.equal(inside.urgency, 0);
+  assert.equal(inside.yawErrorRad, 0);
+  // North of the centre (centre is due north = heading 0), flying east (heading 90): turn left
+  const northEast = computeArenaTurnback({ x: 0, y: 600, z: 4200 }, { x: 1, y: 0, z: 0 }, DEFAULT_FLIGHT_PARAMS.arenaRadius);
+  assert.equal(northEast.urgency, 1);
+  assert.ok(Math.abs(northEast.yawErrorRad + Math.PI / 2) < 1e-6, `expected a -90 deg heading change, got ${(northEast.yawErrorRad * 57.3).toFixed(1)}`);
+  assert.equal(northEast.rotationSign, 1, 'a left-hand heading change is a positive rotation about +Y');
+
+  // Flying straight out is ambiguous: it commits to a right-hand turn (negative Y rotation)
+  const radial = computeArenaTurnback({ x: 4000, y: 600, z: 0 }, { x: 1, y: 0, z: 0 }, DEFAULT_FLIGHT_PARAMS.arenaRadius);
+  assert.equal(radial.rotationSign, -1);
+  assert.ok(radial.yawErrorRad > 0.5);
+});
+
+test('compass heading increases when turning right', () => {
+  // Hold right bank for 1.2 s: heading must climb past 020, not drop into the 300s
+  let s = createInitialAircraftState(580, 220);
+  for (let i = 0; i < 72; i++) {
+    s = stepFlightPhysics(s, { ...neutralInput, throttle: 1.0, roll: 1 }, defaultAssists, DEFAULT_FLIGHT_PARAMS, 1 / 60);
+  }
+  assert.ok(s.headingDeg > 15 && s.headingDeg < 180, `Right bank should raise compass heading, got ${s.headingDeg.toFixed(1)}`);
+  // RWR convention matches: a contact due east of a north-facing jet reads 90 deg
+  assert.ok(Math.abs(computeRwrBearingDeg({ x: 0, y: 500, z: 0 }, { x: 0, y: 0, z: 0, w: 1 }, { x: 500, y: 500, z: 0 }) - 90) < 0.5);
 });
 
 test('banked pull turns hard inside the G limit instead of dumping lift in deep stall', () => {
@@ -1088,21 +1131,24 @@ test('reaching the extraction gate completes the extract objective for the debri
   assert.equal(primaries.filter((o) => o.completed).length, primaries.length);
 });
 
-test('enemy gun lead scales with real time of flight and track quality', () => {
-  // 300 m at 360 m/s is a 0.83 s flight and a perfect track leads by that full time
-  assert.ok(Math.abs(computeGunLeadTime(300, 360, 1) - 300 / 360) < 1e-6);
-  // Long range is clamped at maxLeadSec while poor track quality shortens the lead
-  const longPerfect = computeGunLeadTime(1400, 320, 1);
-  const longPoor = computeGunLeadTime(1400, 320, 0.25);
-  assert.ok(Math.abs(longPerfect - 1.5) < 1e-6, `Expected clamp at 1.5 s, got ${longPerfect}`);
-  assert.ok(longPoor < longPerfect && longPoor > 0.8);
-  // Lead grows with range instead of staying at the old fixed 0.25 s
-  assert.ok(computeGunLeadTime(150, 430, 1) < computeGunLeadTime(700, 430, 1));
-  assert.ok(computeGunLeadTime(500, 430, 1) > 0.25);
-  // Crossing target at 500 m / 430 m/s: a 120 m/s crossing target is led by ~1.16 s of velocity
-  const lead = computeGunLeadTime(500, 430, 1);
-  const vel = { x: 120, y: 0, z: 0 };
-  assert.ok(Math.abs(vel.x * lead - (120 * 500) / 430) < 1e-6);
+test('enemy gun lead solves the intercept and scales with track quality', () => {
+  const shooter = { x: 0, y: 600, z: 0 };
+  // Head-on target approaching at 360 m/s: closing speed 360 + 420, lead ~ d / (c + v)
+  const headOn = computeGunInterceptTime(shooter, { x: 0, y: 600, z: 900 }, { x: 0, y: 0, z: -100 }, 420, 1);
+  assert.ok(Math.abs(headOn - 900 / 520) < 1e-3, `Head-on intercept should be ~${(900 / 520).toFixed(3)}s, got ${headOn.toFixed(3)}`);
+  // Crossing target needs much more lead than the flat distance / speed estimate
+  const crossing = computeGunInterceptTime(shooter, { x: 0, y: 600, z: 300 }, { x: 226, y: 0, z: 0 }, 320, 1);
+  const flat = 300 / 300; // placeholder to keep contrast explicit below
+  const naive = 300 / 320;
+  assert.ok(crossing > naive * 1.25, `Crossing intercept ${crossing.toFixed(2)}s must exceed flat estimate ${naive.toFixed(2)}s`);
+  const analytic = 300 / Math.sqrt(320 * 320 - 226 * 226);
+  assert.ok(Math.abs(crossing - analytic) < 0.02, `Expected ~${analytic.toFixed(2)}s, got ${crossing.toFixed(2)}`);
+  // Poor track quality shortens the lead, and extreme range clamps at 3.2 s
+  const poor = computeGunInterceptTime(shooter, { x: 0, y: 600, z: 300 }, { x: 226, y: 0, z: 0 }, 320, 0.25);
+  assert.ok(poor < crossing && poor > crossing * 0.6);
+  const extreme = computeGunInterceptTime(shooter, { x: 0, y: 600, z: 2400 }, { x: 0, y: 0, z: 0 }, 320, 1);
+  assert.ok(Math.abs(extreme - 3.2) < 1e-6);
+  assert.ok(flat > 0);
 });
 
 test('wave formation offsets fill a 2-D disc with an altitude layer instead of a line', () => {
