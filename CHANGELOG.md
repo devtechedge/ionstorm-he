@@ -2,6 +2,27 @@
 
 All notable changes to **IONSTORM: SKYFRONT** are documented in this file.
 
+## [0.6.0] - Realism overhaul
+
+### Added
+- **Physically based sky**: a single-scattering Rayleigh + Mie + ozone atmosphere is raymarched into an HDR equirect map per mission mood (dawn, squall, dusk, upper atmosphere with stars) and drives the sky dome, ocean reflections, ambient light and PBR environment reflections.
+- **Real terrain**: a 200k-vertex heightfield (islands inside the arena, mountain ranges beyond 3.9 km) with slope and altitude materials (sand, grass, forest, strata-banded rock, snow), three scales of detail normals, baked soft sun shadows and cavity occlusion.
+- **Ocean**: 22 analytic directional swell components (nothing tiles) plus fine ripple layers, Fresnel sky reflection, roughness-aware sun glitter, shallow-water colour, shoreline foam and crest whitecaps.
+- **Clouds**: depth-sorted billboard puffs with a normal-mapped billow atlas, cluster-level sun shading, noise-eroded edges and a cirrus layer.
+- **Aerial perspective** shared by terrain, ocean, clouds, jets, enemies and structures: height fog whose in-scatter colour is the sky at the horizon in the view azimuth.
+- **HDR post-processing** on the Balanced and High presets: 4x MSAA float target, bloom and ACES tone mapping; a sun shadow map follows the player jet on High.
+- **Terrain collision**: islands and ridges are solid (terrain impact ends the sortie) and AI keeps a hard floor above the ground.
+- **Sprite particles**: additive HDR glows and lit smoke for explosions, missile trails, engine exhaust and high-G wingtip vapour.
+
+### Changed
+- **Jets**: the VX-9 Wraith fuselage is a lofted superellipse body with a dielectric radome and gold-tinted canopy; hull, hostile and structure materials use panel-line normal maps, roughness/metalness maps and sky reflections.
+- **Structures**: plated towers, arches, pylons and platform with painted deck markings, cargo modules, a control tower, edge lights, emissive guide strips and ion point lights; towers and pylons reach down to the sea surface.
+- **Rain curtains** are streaked, animated shafts instead of flat translucent cylinders.
+- **Chase camera** sits closer (17 m) so the airframe reads on screen.
+
+### Verified
+- 51 unit tests (including a new terrain and tileable-noise suite), Playwright 5/5 locally, no page errors in any mission, and the composer path (`?post=1`) renders without shader errors.
+
 ## [0.5.1] - Control refinement
 
 ### Added
