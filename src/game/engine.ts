@@ -1,6 +1,12 @@
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { assignAttackTokens, createEnemyEntity, ENEMY_SPECS, stepEnemyAI } from './ai';
+import {
+  createAtmosphere,
+  createSkyDome,
+  patchAerialMaterial,
+  type Atmosphere,
+  type AtmosphereParams,
+} from './atmosphere';
 import { SoundEngine } from './audio';
 import {
   applyDirectionalDamage,
@@ -11,7 +17,8 @@ import {
   splitComponentAndHullDamage,
   testSweptComponentHit,
 } from './collision';
-import { buildMissionEnvironment, MOOD_PALETTES, type BuiltEnvironment } from './environment';
+import { createParticleMeshes, type ParticleKind, type ParticleMeshes } from './effects';
+import { buildMissionLandmarks, type MissionLandmarks } from './environment';
 import {
   clamp,
   createInitialAircraftState,
@@ -52,9 +59,11 @@ import {
   type EnemyMeshRig,
   type PlayerJetRig,
 } from './models';
+import { createPostFx, type PostFx } from './postfx';
 import { computeEffectiveStats, computeMedal } from './profile';
 import { computeReplayKoTumble, ReplayRecorder, type ReplayFrame } from './replay';
 import { createSeededRng } from './rng';
+import { buildTerrainData, createTerrainSpec, type TerrainData } from './terrain';
 import {
   createProceduralTextures,
   updateLiveMfds,
@@ -99,13 +108,14 @@ import {
   updateWeaponCooldowns,
   WEAPON_SPECS,
 } from './weapons';
+import { buildWorld, type WorldBuild } from './world';
 
 const FIXED_DT = 1 / 60;
 const HUD_EMIT_INTERVAL = 1 / 30;
 const MAX_PROJECTILES = 140;
 const MAX_MISSILES = 24;
 const MAX_FLARES = 20;
-const MAX_PARTICLES = 260;
+const MAX_PARTICLES = 900;
 
 interface ParticleSlot {
   active: boolean;
@@ -115,6 +125,9 @@ interface ParticleSlot {
   maxLife: number;
   scale: number;
   color: THREE.Color;
+  kind: ParticleKind;
+  grow: number;
+  alpha: number;
 }
 
 interface HudPopup {
@@ -167,6 +180,18 @@ function disposeObject3DResources(root: THREE.Object3D): void {
   materials.forEach((m) => m.dispose());
 }
 
+function enableShadows(root: THREE.Object3D): void {
+  root.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    const mat = mesh.material as THREE.Material;
+    if (mat instanceof THREE.MeshStandardMaterial) {
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+    }
+  });
+}
+
 function detectSoftwareGl(): boolean {
   try {
     const probe = document.createElement('canvas');
@@ -195,8 +220,14 @@ export class IonstormEngine {
   private isSoftwareGl = false;
   private sunLight!: THREE.DirectionalLight;
   private hemiLight!: THREE.HemisphereLight;
-  private skyMat!: THREE.ShaderMaterial;
-  private envBuilt: BuiltEnvironment | null = null;
+  private atmosphere!: Atmosphere;
+  private skyDome!: THREE.Mesh;
+  private world: WorldBuild | null = null;
+  private landmarks: MissionLandmarks | null = null;
+  private terrain: TerrainData | null = null;
+  private postFx: PostFx | null = null;
+  private postAllowed = false;
+  private defeatReason = 'Aircraft hull integrity lost over the Veyra Expanse.';
   private playerRig!: PlayerJetRig;
   private cockpitRig!: CockpitRig;
   private enemyGroup = new THREE.Group();
@@ -208,7 +239,7 @@ export class IonstormEngine {
   private flareGroup = new THREE.Group();
   private replayMissileGroup = new THREE.Group();
   private replayEnemyGroup = new THREE.Group();
-  private particleInstanced!: THREE.InstancedMesh;
+  private particleMeshes!: ParticleMeshes;
 
   private missileGeo = new THREE.CylinderGeometry(0.45, 0.55, 5.2, 6).rotateX(Math.PI / 2);
   private missileFriendlyMat = new THREE.MeshBasicMaterial({ color: 0x22d3ee });
@@ -433,6 +464,9 @@ export class IonstormEngine {
       maxLife: 1,
       scale: 1,
       color: new THREE.Color(0xffffff),
+      kind: 'glow' as ParticleKind,
+      grow: 0,
+      alpha: 1,
     }));
   }
 
@@ -462,77 +496,51 @@ export class IonstormEngine {
       this.container.appendChild(canvas);
 
       this.scene = new THREE.Scene();
-      this.scene.fog = new THREE.FogExp2(0x6f7f99, 0.00032);
+      // Kept only to enable three's USE_FOG define; aerial perspective is applied through
+      // patchAerialMaterial so every surface fades into the same sky-coloured haze.
+      this.scene.fog = new THREE.FogExp2(0x6f7f99, 0.0001);
 
-      // Zero-dependency procedural PBR environment reflections
-      const pmrem = new THREE.PMREMGenerator(this.renderer);
-      this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-      pmrem.dispose();
+      this.atmosphere = createAtmosphere(this.renderer);
 
-      this.camera = new THREE.PerspectiveCamera(68, this.width / this.height, 0.15, 7500);
+      this.camera = new THREE.PerspectiveCamera(68, this.width / this.height, 0.15, 40000);
       this.scene.add(this.camera);
 
       this.textures = createProceduralTextures(this.renderer.capabilities.getMaxAnisotropy());
 
-      // Sky gradient dome
-      this.skyMat = new THREE.ShaderMaterial({
-        side: THREE.BackSide,
-        depthWrite: false,
-        uniforms: {
-          uZenith: { value: new THREE.Color(0x0b1a33) },
-          uMid: { value: new THREE.Color(0x1c446e) },
-          uHorizon: { value: new THREE.Color(0xd99b5e) },
-          uSunDir: { value: new THREE.Vector3(0.62, 0.24, -0.74).normalize() },
-          uSunColor: { value: new THREE.Color(0xffd292) },
-        },
-        vertexShader: `
-          varying vec3 vWorldPos;
-          void main() {
-            vec4 wp = modelMatrix * vec4(position, 1.0);
-            vWorldPos = wp.xyz;
-            gl_Position = projectionMatrix * viewMatrix * wp;
-          }
-        `,
-        fragmentShader: `
-          uniform vec3 uZenith;
-          uniform vec3 uMid;
-          uniform vec3 uHorizon;
-          uniform vec3 uSunDir;
-          uniform vec3 uSunColor;
-          varying vec3 vWorldPos;
-          void main() {
-            vec3 dir = normalize(vWorldPos);
-            float h = clamp(dir.y, -0.25, 1.0);
-            vec3 col = mix(uHorizon, uMid, smoothstep(-0.04, 0.24, h));
-            col = mix(col, uZenith, smoothstep(0.2, 0.84, h));
-            // Subtle warm atmospheric haze band right along the horizon seam
-            float band = exp(-pow((h - 0.015) * 9.0, 2.0));
-            col = mix(col, mix(uHorizon, uSunColor, 0.28), band * 0.42);
-            // Mie forward scatter halo + crisp solar disk
-            float sunDot = max(dot(dir, normalize(uSunDir)), 0.0);
-            col += uSunColor * (pow(sunDot, 8.0) * 0.22 + pow(sunDot, 36.0) * 0.38 + pow(sunDot, 220.0) * 1.65);
-            gl_FragColor = vec4(col, 1.0);
-          }
-        `,
-      });
-      const skyDome = new THREE.Mesh(new THREE.SphereGeometry(5600, 24, 16), this.skyMat);
-      this.scene.add(skyDome);
+      // Physically based sky rendered at the far plane (baked per mission mood)
+      this.skyDome = createSkyDome(this.atmosphere.uniforms, this.atmosphere.hdr);
+      this.scene.add(this.skyDome);
 
-      // Warm/cool lighting rig
-      this.hemiLight = new THREE.HemisphereLight(0x6ba5d8, 0x5c4738, 1.05);
+      // Sun light (+ hemisphere fallback when HDR environment maps are unavailable)
+      this.hemiLight = new THREE.HemisphereLight(0x6ba5d8, 0x5c4738, 0);
       this.scene.add(this.hemiLight);
-      this.sunLight = new THREE.DirectionalLight(0xffd292, 2.3);
+      this.sunLight = new THREE.DirectionalLight(0xffd292, Math.PI);
       this.sunLight.position.set(1600, 900, -1800);
+      this.sunLight.castShadow = true;
+      this.sunLight.shadow.mapSize.set(2048, 2048);
+      this.sunLight.shadow.bias = -0.0005;
+      this.sunLight.shadow.normalBias = 0.06;
+      const shadowCam = this.sunLight.shadow.camera;
+      shadowCam.left = -42;
+      shadowCam.right = 42;
+      shadowCam.top = 42;
+      shadowCam.bottom = -42;
+      shadowCam.near = 20;
+      shadowCam.far = 700;
+      shadowCam.updateProjectionMatrix();
       this.scene.add(this.sunLight);
-      const rimLight = new THREE.DirectionalLight(0x22d3ee, 0.75);
-      rimLight.position.set(-900, 350, 900);
-      this.scene.add(rimLight);
+      this.scene.add(this.sunLight.target);
+      for (const m of [this.missileFriendlyMat, this.missileEnemyMat, this.flareMat]) {
+        patchAerialMaterial(m, this.atmosphere.uniforms);
+      }
 
-      // Mission-specific environment is built inside loadMissionWorld via buildMissionEnvironment(mission)
+      // Terrain, ocean, clouds and landmarks are built inside loadMissionWorld
 
       // Player exterior jet & cockpit interior
       this.playerRig = buildVX9Wraith(this.textures, this.isSoftwareGl);
       this.scene.add(this.playerRig.root);
+      this.patchAerialTree(this.playerRig.root);
+      enableShadows(this.playerRig.root);
       this.cockpitRig = buildWraithCockpit(this.textures);
       this.camera.add(this.cockpitRig.root);
       this.cockpitRig.root.visible = false;
@@ -551,19 +559,26 @@ export class IonstormEngine {
 
       // Instanced projectile tracers
       const projGeo = new THREE.BoxGeometry(0.55, 0.55, 16);
-      const projMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+      const projMat = patchAerialMaterial(new THREE.MeshBasicMaterial({ color: 0xffffff }), this.atmosphere.uniforms);
       this.projInstanced = new THREE.InstancedMesh(projGeo, projMat, MAX_PROJECTILES);
       this.projInstanced.frustumCulled = false;
       this.projInstanced.count = 0;
       this.scene.add(this.projInstanced);
 
-      // Instanced particles (sparks, contrails, debris, explosions)
-      const partGeo = new THREE.IcosahedronGeometry(1.6, 0);
-      const partMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9 });
-      this.particleInstanced = new THREE.InstancedMesh(partGeo, partMat, MAX_PARTICLES);
-      this.particleInstanced.frustumCulled = false;
-      this.particleInstanced.count = 0;
-      this.scene.add(this.particleInstanced);
+      // Soft sprite batches: additive HDR glows (fire, sparks, engine) and lit smoke
+      this.particleMeshes = createParticleMeshes(
+        this.atmosphere.uniforms,
+        this.atmosphere.hdr,
+        this.textures.glowSprite,
+        MAX_PARTICLES
+      );
+      this.scene.add(this.particleMeshes.smoke);
+      this.scene.add(this.particleMeshes.glow);
+
+      this.postAllowed =
+        this.atmosphere.hdr &&
+        (!this.isSoftwareGl || new URLSearchParams(window.location.search).get('post') === '1');
+      this.applyQualityPreset(this.profile.settings.quality);
 
       if (!this.isSoftwareGl) {
         this.renderer.compile(this.scene, this.camera);
@@ -577,42 +592,93 @@ export class IonstormEngine {
     }
   }
 
-  private applyMood(mood: MissionDef['environmentMood']): void {
-    const p = MOOD_PALETTES[mood];
-    this.skyMat.uniforms.uZenith.value.setHex(p.zenith);
-    this.skyMat.uniforms.uMid.value.setHex(p.mid);
-    this.skyMat.uniforms.uHorizon.value.setHex(p.horizon);
-    this.skyMat.uniforms.uSunColor.value.setHex(p.sunColor);
-    this.skyMat.uniforms.uSunDir.value.set(p.sunDir[0], p.sunDir[1], p.sunDir[2]).normalize();
-    this.sunLight.color.setHex(p.sunColor);
-    this.sunLight.position.set(p.sunDir[0] * 2400, p.sunDir[1] * 2400, p.sunDir[2] * 2400);
-    this.hemiLight.color.setHex(p.hemiSky);
-    this.hemiLight.groundColor.setHex(p.hemiGround);
-    if (this.scene.fog instanceof THREE.FogExp2) {
-      this.scene.fog.color.setHex(p.fogColor);
-      this.scene.fog.density = p.fogDensity;
+  /** Routes every standard/basic material under `root` through the shared aerial perspective. */
+  private patchAerialTree(root: THREE.Object3D): void {
+    const uniforms = this.atmosphere.uniforms;
+    root.traverse((obj) => {
+      const mat = (obj as THREE.Mesh).material;
+      if (!mat) return;
+      const list = Array.isArray(mat) ? mat : [mat];
+      for (const m of list) {
+        if (m instanceof THREE.ShaderMaterial || m instanceof THREE.PointsMaterial || m instanceof THREE.LineBasicMaterial) {
+          continue;
+        }
+        const flag = m as THREE.Material & { __aerialPatched?: boolean };
+        if (flag.__aerialPatched) continue;
+        patchAerialMaterial(m, uniforms);
+        flag.__aerialPatched = true;
+      }
+    });
+  }
+
+  private applyAtmosphere(mission: MissionDef): AtmosphereParams {
+    const params = this.atmosphere.apply(mission.environmentMood);
+    const u = this.atmosphere.uniforms;
+    const sun = u.uSunDir.value;
+    const domeUniforms = (this.skyDome.material as THREE.ShaderMaterial).uniforms;
+    domeUniforms.uSunDiskColor.value.copy(u.uSunColor.value).multiplyScalar(45);
+    domeUniforms.uStars.value = params.stars;
+
+    this.sunLight.position.copy(sun).multiplyScalar(2400);
+    this.sunLight.color.copy(u.uSunColor.value);
+    this.sunLight.intensity = Math.PI;
+
+    if (this.atmosphere.hdr) {
+      const pmrem = new THREE.PMREMGenerator(this.renderer);
+      const env = pmrem.fromEquirectangular(u.uSkyTex.value).texture;
+      this.scene.environment?.dispose();
+      this.scene.environment = env;
+      this.scene.environmentIntensity = 1.0;
+      pmrem.dispose();
+      this.hemiLight.intensity = 0;
+    } else {
+      this.scene.environment = null;
+      this.hemiLight.color.setRGB(0.35, 0.5, 0.8);
+      this.hemiLight.groundColor.setRGB(0.08, 0.12, 0.16);
+      this.hemiLight.intensity = 2.2;
     }
+    if (this.scene.fog instanceof THREE.FogExp2) {
+      this.scene.fog.color.setHex(params.fogTint);
+      this.scene.fog.density = params.fogDensity;
+    }
+    return params;
   }
 
   public applyQualityPreset(preset: QualityPreset): void {
     if (!this.renderer) return;
-    if (this.isSoftwareGl) {
-      this.renderer.setPixelRatio(1);
-      this.renderer.shadowMap.enabled = false;
-      return;
-    }
     const dpr = window.devicePixelRatio || 1;
-    if (preset === 'performance') {
-      this.renderer.setPixelRatio(Math.min(dpr, 1.0));
-      this.renderer.shadowMap.enabled = false;
-    } else if (preset === 'balanced') {
-      this.renderer.setPixelRatio(Math.min(dpr, 1.5));
-      this.renderer.shadowMap.enabled = false;
-    } else {
-      this.renderer.setPixelRatio(Math.min(dpr, 2.0));
-      this.renderer.shadowMap.enabled = true;
-      this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    let ratio = 1;
+    let shadows = false;
+    if (!this.isSoftwareGl) {
+      if (preset === 'performance') {
+        ratio = Math.min(dpr, 1.0);
+      } else if (preset === 'balanced') {
+        ratio = Math.min(dpr, 1.5);
+      } else {
+        ratio = Math.min(dpr, 2.0);
+        shadows = true;
+      }
     }
+    const shadowChanged = this.renderer.shadowMap.enabled !== shadows;
+    this.renderer.setPixelRatio(ratio);
+    this.renderer.shadowMap.enabled = shadows;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    if (this.sunLight) this.sunLight.castShadow = shadows;
+    if (shadowChanged && this.scene) {
+      this.scene.traverse((obj) => {
+        const mat = (obj as THREE.Mesh).material;
+        if (Array.isArray(mat)) mat.forEach((m) => (m.needsUpdate = true));
+        else if (mat) mat.needsUpdate = true;
+      });
+    }
+    const wantPost = this.postAllowed && preset !== 'performance' && Boolean(this.scene);
+    if (wantPost && !this.postFx) {
+      this.postFx = createPostFx(this.renderer, this.scene, this.camera, this.width, this.height, ratio);
+    } else if (!wantPost && this.postFx) {
+      this.postFx.dispose();
+      this.postFx = null;
+    }
+    this.postFx?.setSize(this.width, this.height, ratio);
   }
 
   public syncProfile(profile: PilotProfile): void {
@@ -705,11 +771,17 @@ export class IonstormEngine {
   }
 
   private clearDynamicMeshes(): void {
-    if (this.envBuilt) {
-      this.scene.remove(this.envBuilt.group);
-      this.envBuilt.dispose();
-      this.envBuilt = null;
+    if (this.world) {
+      this.scene.remove(this.world.group);
+      this.world.dispose();
+      this.world = null;
     }
+    if (this.landmarks) {
+      this.scene.remove(this.landmarks.group);
+      this.landmarks.dispose();
+      this.landmarks = null;
+    }
+    this.terrain = null;
     this.clearReplayMeshes();
     this.enemyRigs.forEach((rig) => {
       this.enemyGroup.remove(rig.root);
@@ -745,9 +817,13 @@ export class IonstormEngine {
 
   private loadMissionWorld(mission: MissionDef, isTitlePreview: boolean): void {
     this.clearDynamicMeshes();
-    this.applyMood(mission.environmentMood);
-    this.envBuilt = buildMissionEnvironment(mission);
-    this.scene.add(this.envBuilt.group);
+    const atmParams = this.applyAtmosphere(mission);
+    this.terrain = buildTerrainData(createTerrainSpec(mission.id, mission.seed));
+    this.world = buildWorld(this.terrain, this.atmosphere.uniforms, atmParams, this.atmosphere.hdr);
+    this.scene.add(this.world.group);
+    this.landmarks = buildMissionLandmarks(mission, this.atmosphere.uniforms, this.textures);
+    this.scene.add(this.landmarks.group);
+    this.defeatReason = 'Aircraft hull integrity lost over the Veyra Expanse.';
     this.rng = createSeededRng(mission.seed);
 
     const eff = computeEffectiveStats(this.profile);
@@ -826,8 +902,9 @@ export class IonstormEngine {
       active: s.kind !== 'extraction_gate',
     }));
     this.structures.forEach((st) => {
-      const m = buildStructureMesh(st, this.textures);
+      const m = buildStructureMesh(st, this.textures, this.terrain?.spec.seaLevel ?? 0);
       m.visible = st.active || st.kind === 'extraction_gate';
+      this.patchAerialTree(m);
       this.structureGroup.add(m);
       this.structureMeshes.set(st.id, m);
     });
@@ -870,6 +947,7 @@ export class IonstormEngine {
       );
       wisp.scale.set(1.2, 0.5, 1.2);
       grp.add(wisp);
+      this.patchAerialTree(grp);
       this.structureGroup.add(grp);
       this.hazardMeshes.set(hz.id, grp);
 
@@ -885,6 +963,7 @@ export class IonstormEngine {
           })
         );
         beam.position.set(hz.position.x, hz.position.y, hz.position.z);
+        this.patchAerialTree(beam);
         this.structureGroup.add(beam);
         this.telegraphBeams.set(hz.id, beam);
       }
@@ -972,6 +1051,8 @@ export class IonstormEngine {
     this.enemyComponentIds.set(id, compIds);
     const rig = buildEnemyMesh(archetype, this.textures, isFriendly, compIds);
     rig.root.position.set(pos.x, pos.y, pos.z);
+    this.patchAerialTree(rig.root);
+    enableShadows(rig.root);
     this.enemyGroup.add(rig.root);
     this.enemyRigs.set(id, rig);
 
@@ -1131,7 +1212,17 @@ export class IonstormEngine {
     this.flareMeshes.set(slot.id, mesh);
   }
 
-  private spawnBurst(pos: Vec3, count: number, colorHex: number, speed: number, scale = 1.6): void {
+  private spawnBurst(
+    pos: Vec3,
+    count: number,
+    colorHex: number,
+    speed: number,
+    scale = 1.6,
+    kind: ParticleKind = 'glow',
+    grow = 0,
+    life = 0,
+    alpha = 1
+  ): void {
     for (let i = 0; i < count; i++) {
       const p = this.particles[this.nextParticleIndex % MAX_PARTICLES];
       this.nextParticleIndex = (this.nextParticleIndex + 1) % MAX_PARTICLES;
@@ -1143,10 +1234,21 @@ export class IonstormEngine {
         (this.rng() - 0.5) * speed
       );
       p.life = 0;
-      p.maxLife = 0.35 + this.rng() * 0.45;
+      p.maxLife = life > 0 ? life * (0.7 + this.rng() * 0.6) : 0.35 + this.rng() * 0.45;
       p.scale = scale * (0.65 + this.rng() * 0.9);
       p.color.setHex(colorHex);
+      p.kind = kind;
+      p.grow = grow;
+      p.alpha = alpha;
     }
+  }
+
+  /** Layered explosion: white-hot core, fireball, lingering smoke and long-lived sparks. */
+  private spawnExplosion(pos: Vec3, size: number, smoke = 1): void {
+    this.spawnBurst(pos, Math.round(8 * size), 0xfff1c9, 60 * size, 5.5 * size, 'glow', 0, 0.55);
+    this.spawnBurst(pos, Math.round(12 * size), 0xff8a1e, 150 * size, 4.2 * size, 'glow', 0, 0.8);
+    this.spawnBurst(pos, Math.round(8 * size), 0x2a2f38, 46 * size, 5.0 * size, 'smoke', 1.5, 2.6, 0.75 * smoke);
+    this.spawnBurst(pos, Math.round(10 * size), 0xffc46b, 230 * size, 0.9 * size, 'glow', 0, 1.5);
   }
 
   private spawnLightningBolt(origin: Vec3): void {
@@ -1225,7 +1327,7 @@ export class IonstormEngine {
     if (this.defeatDelayTimer >= 0) {
       this.defeatDelayTimer -= dt;
       if (this.defeatDelayTimer <= 0) {
-        this.finishMission(false, 'Aircraft hull integrity lost over the Veyra Expanse.');
+        this.finishMission(false, this.defeatReason);
       }
       return;
     }
@@ -1283,6 +1385,23 @@ export class IonstormEngine {
       dt,
       this.weather
     );
+
+    // Terrain impact: flying into an island or mountain ridge destroys the aircraft
+    if (this.terrain && this.vitals.alive) {
+      const p = this.aircraft.position;
+      const ground = Math.max(this.terrain.sampleHeight(p.x, p.z), this.terrain.spec.seaLevel);
+      if (p.y < ground + 2.5) {
+        this.vitals.hull = 0;
+        this.vitals.alive = false;
+        this.defeatDelayTimer = 0.65;
+        this.defeatReason = 'Terrain impact over the Veyra Expanse.';
+        this.spawnExplosion(p, 1.8, 1.4);
+        this.shakeTrauma = 1;
+        this.audio.playExplosion(true);
+        this.replay.recordEvent(this.elapsedMissionSec, 'damage', 'TERRAIN IMPACT');
+        return;
+      }
+    }
 
     // Shield regeneration & shield burst
     this.vitals.shieldRegenDelay = Math.max(0, this.vitals.shieldRegenDelay - dt);
@@ -1585,6 +1704,7 @@ export class IonstormEngine {
         ionInterference: this.weather.ionInterference,
         targetHpRatio,
         airDensityMult: this.weather.airDensityMult,
+        groundHeightAt: this.terrain ? (x: number, z: number) => this.terrain?.sampleHeight(x, z) ?? -1000 : undefined,
       });
       if (decision.bossPhaseChanged) {
         this.radioMessage = `Archon-IX entering Phase ${e.bossPhase}! Watch storm discharges.`;
@@ -1934,8 +2054,8 @@ export class IonstormEngine {
       m.trailTimer += dt;
       if (m.trailTimer > 0.032) {
         m.trailTimer = 0;
-        this.spawnBurst(m.position, 1, m.friendly ? 0xe0f2fe : 0xfda4af, 10, 1.55);
-        this.spawnBurst(m.position, 1, m.friendly ? 0xf59e0b : 0xd946ef, 18, 0.85);
+        this.spawnBurst(m.position, 1, 0xd8dde4, 5, 2.6, 'smoke', 2.4, 1.9, 0.6);
+        this.spawnBurst(m.position, 1, m.friendly ? 0xffb347 : 0xff5fd0, 9, 1.5, 'glow', 0, 0.22);
       }
 
       let detonate = m.life >= m.maxLife;
@@ -2099,9 +2219,7 @@ export class IonstormEngine {
       this.hitstopTimer = isBoss ? 0.08 : 0.04;
       this.shakeTrauma = Math.min(1, this.shakeTrauma + (isBoss ? 0.85 : 0.3));
       // Layered explosion: hot white/amber core + dark smoke/debris ring + expanding shockwave
-      this.spawnBurst(e.position, isBoss ? 24 : 12, 0xfef3c7, isBoss ? 240 : 170, isBoss ? 5.8 : 3.2);
-      this.spawnBurst(e.position, isBoss ? 30 : 16, 0xf5a524, isBoss ? 210 : 160, isBoss ? 4.8 : 2.6);
-      this.spawnBurst(e.position, isBoss ? 18 : 9, 0x334155, isBoss ? 115 : 88, isBoss ? 4.4 : 2.4);
+      this.spawnExplosion(e.position, isBoss ? 2.6 : 1);
       this.spawnShockwave(e.position, isBoss ? 0xfbbf24 : 0xfdba74, isBoss ? 210 : 78, isBoss ? 0.65 : 0.4);
       this.audio.playExplosion(isBoss || e.archetype === 'guardian');
       this.triggerHaptic(isBoss ? [60, 40, 120] : 50);
@@ -2217,15 +2335,22 @@ export class IonstormEngine {
   }
 
   private updateVisuals(dt: number, alpha: number): void {
-    // Animate mission landmarks & lightning telegraph beams
-    if (this.envBuilt) {
-      this.envBuilt.cloudSeaMat.uniforms.uTime.value = this.simTime;
-      for (let i = 0; i < this.envBuilt.animatedParts.length; i++) {
-        this.envBuilt.animatedParts[i].rotation.z += dt * (i % 2 === 0 ? 0.25 : -0.18);
+    // Animate mission landmarks & shared atmosphere uniforms
+    this.atmosphere.uniforms.uTime.value = this.simTime;
+    if (this.landmarks) {
+      for (let i = 0; i < this.landmarks.animatedParts.length; i++) {
+        this.landmarks.animatedParts[i].rotation.z += dt * (i % 2 === 0 ? 0.25 : -0.18);
       }
-      if (this.scene.fog instanceof THREE.FogExp2 && this.mode === 'playing') {
-        const targetDensity = this.envBuilt.baseFogDensity / Math.max(0.45, this.weather.visibilityMult);
-        this.scene.fog.density += (targetDensity - this.scene.fog.density) * Math.min(1, dt * 2.5);
+    }
+    if (this.world) {
+      this.world.update(this.camera);
+    }
+    if (this.mode === 'playing') {
+      const atm = this.atmosphere.currentParams();
+      if (atm) {
+        const targetDensity = atm.fogDensity / Math.max(0.45, this.weather.visibilityMult);
+        const fog = this.atmosphere.uniforms.uFogParams.value;
+        fog.x += (targetDensity - fog.x) * Math.min(1, dt * 2.5);
       }
     }
     for (const hz of this.hazards) {
@@ -2271,6 +2396,7 @@ export class IonstormEngine {
         if (!rig) {
           const compIds = this.enemyComponentIds.get(snap.id) ?? [];
           rig = buildEnemyMesh(snap.archetype, this.textures, snap.isFriendly, compIds);
+          this.patchAerialTree(rig.root);
           this.replayEnemyGroup.add(rig.root);
           this.replayEnemyRigs.set(snap.id, rig);
         }
@@ -2471,8 +2597,18 @@ export class IonstormEngine {
       }
     }
 
-    // Particles instanced update
-    let ptCount = 0;
+    // Engine exhaust glow (feeds the bloom pass when the afterburner lights)
+    if (this.mode === 'playing' && this.vitals.alive) {
+      const ab = this.aircraft.afterburner;
+      for (const side of [-0.84, 0.84]) {
+        this._vec3.set(side, 0, 6.9).applyQuaternion(this.playerRig.root.quaternion).add(this.playerRig.root.position);
+        this.spawnBurst(this._vec3, 1, ab ? 0xffa040 : 0x6fd8ff, 2, ab ? 2.6 : 1.3, 'glow', 0, 0.07, ab ? 1 : 0.55);
+      }
+    }
+
+    // Sprite particle update: write glow and smoke batches
+    let glowCount = 0;
+    let smokeCount = 0;
     for (let i = 0; i < this.particles.length; i++) {
       const pt = this.particles[i];
       if (!pt.active) continue;
@@ -2484,15 +2620,52 @@ export class IonstormEngine {
       pt.pos.addScaledVector(pt.vel, dt);
       const t = 1 - pt.life / pt.maxLife;
       this._quat.identity();
-      this._scale.setScalar(pt.scale * t);
-      this._mat4.compose(pt.pos, this._quat, this._scale);
-      this.particleInstanced.setMatrixAt(ptCount, this._mat4);
-      this.particleInstanced.setColorAt(ptCount, pt.color);
-      ptCount++;
+      if (pt.kind === 'smoke') {
+        // Smoke drags to a stop, billows outward and fades
+        pt.vel.multiplyScalar(Math.exp(-1.6 * dt));
+        this._scale.setScalar(pt.scale * (1 + pt.grow * pt.life));
+        this._mat4.compose(pt.pos, this._quat, this._scale);
+        this.particleMeshes.smoke.setMatrixAt(smokeCount, this._mat4);
+        this.particleMeshes.smoke.setColorAt(smokeCount, pt.color);
+        this.particleMeshes.smoke.geometry.attributes.aAlpha.setX(smokeCount, pt.alpha * Math.pow(t, 1.3));
+        smokeCount++;
+      } else {
+        this._scale.setScalar(pt.scale * (0.35 + 0.65 * t));
+        this._mat4.compose(pt.pos, this._quat, this._scale);
+        this.particleMeshes.glow.setMatrixAt(glowCount, this._mat4);
+        this.particleMeshes.glow.setColorAt(glowCount, pt.color);
+        this.particleMeshes.glow.geometry.attributes.aAlpha.setX(glowCount, pt.alpha * Math.pow(t, 1.5));
+        glowCount++;
+      }
     }
-    this.particleInstanced.count = ptCount;
-    this.particleInstanced.instanceMatrix.needsUpdate = true;
-    if (this.particleInstanced.instanceColor) this.particleInstanced.instanceColor.needsUpdate = true;
+    for (const [mesh, count] of [
+      [this.particleMeshes.glow, glowCount],
+      [this.particleMeshes.smoke, smokeCount],
+    ] as Array<[THREE.InstancedMesh, number]>) {
+      mesh.count = count;
+      mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      mesh.geometry.attributes.aAlpha.needsUpdate = true;
+    }
+
+    // Wingtip vapour trails under high G
+    if (this.mode === 'playing' && this.aircraft.gLoad > 5.5 && this.vitals.alive) {
+      const right = getAircraftRight(this.aircraft.quaternion);
+      const p = this.aircraft.position;
+      for (const side of [-6.5, 6.5]) {
+        this.spawnBurst(
+          { x: p.x + right.x * side, y: p.y + right.y * side, z: p.z + right.z * side },
+          1,
+          0xf1f5f9,
+          2,
+          0.75,
+          'smoke',
+          1.6,
+          0.8,
+          0.4
+        );
+      }
+    }
 
     // Lightning bolts fade
     for (let i = this.lightningBolts.length - 1; i >= 0; i--) {
@@ -2523,6 +2696,14 @@ export class IonstormEngine {
 
     // Camera choreography
     this.updateCamera(dt, alpha);
+
+    // Keep the sun shadow frustum centred on the player jet
+    if (this.renderer.shadowMap.enabled) {
+      const sunDir = this.atmosphere.uniforms.uSunDir.value;
+      this.sunLight.position.copy(this.playerRig.root.position).addScaledVector(sunDir, 360);
+      this.sunLight.target.position.copy(this.playerRig.root.position);
+      this.sunLight.target.updateMatrixWorld();
+    }
 
     // Live cockpit MFD updates (~7 Hz) when sitting in cockpit
     if (
@@ -2630,9 +2811,9 @@ export class IonstormEngine {
       this.cockpitRig.warningMat.emissiveIntensity = incoming || this.aircraft.stalling ? 2.2 : 0.0;
     } else if (camMode === 'chase') {
       const targetPos = this._vec3b.set(
-        jetPos.x - fwd.x * 23 + up.x * 6.5,
-        jetPos.y - fwd.y * 23 + up.y * 6.5,
-        jetPos.z - fwd.z * 23 + up.z * 6.5
+        jetPos.x - fwd.x * 17 + up.x * 4.6,
+        jetPos.y - fwd.y * 17 + up.y * 4.6,
+        jetPos.z - fwd.z * 17 + up.z * 4.6
       );
       this.camPosCurrent.lerp(targetPos, 1 - Math.exp(-8.5 * dt));
       this.camQuatCurrent.slerp(jetQuat, 1 - Math.exp(-7.5 * dt));
@@ -3074,6 +3255,7 @@ export class IonstormEngine {
     this.camera.aspect = this.width / this.height;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(this.width, this.height);
+    this.postFx?.setSize(this.width, this.height, this.renderer.getPixelRatio());
   }
 
   private handleContextLost = (e: Event): void => {
@@ -3134,7 +3316,8 @@ export class IonstormEngine {
 
       const interpAlpha = this.mode === 'playing' ? clamp(this.accumulator / FIXED_DT, 0, 1) : 1;
       this.updateVisuals(rawDt, interpAlpha);
-      this.renderer.render(this.scene, this.camera);
+      if (this.postFx) this.postFx.render();
+      else this.renderer.render(this.scene, this.camera);
 
       this.hudEmitTimer += rawDt;
       if (this.mode === 'playing' && this.hudEmitTimer >= HUD_EMIT_INTERVAL) {
@@ -3167,6 +3350,12 @@ export class IonstormEngine {
     this.input.detach();
     this.audio.dispose();
     this.textures?.dispose();
+    this.world?.dispose();
+    this.landmarks?.dispose();
+    this.particleMeshes?.dispose();
+    this.atmosphere?.dispose();
+    this.postFx?.dispose();
+    this.scene.environment?.dispose();
     if (this.renderer) {
       this.renderer.domElement.removeEventListener('webglcontextlost', this.handleContextLost);
       this.renderer.domElement.removeEventListener('webglcontextrestored', this.handleContextRestored);

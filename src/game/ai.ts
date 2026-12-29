@@ -569,6 +569,7 @@ export function stepEnemyAI(
     ionInterference?: number;
     targetHpRatio?: number;
     airDensityMult?: number;
+    groundHeightAt?: (x: number, z: number) => number;
   } = {}
 ): AIDecision {
   const decision: AIDecision = {
@@ -594,6 +595,13 @@ export function stepEnemyAI(
     enemy.position.x += enemy.velocity.x * dt * 0.65;
     enemy.position.y += (enemy.velocity.y - 48 * dt) * dt;
     enemy.position.z += enemy.velocity.z * dt * 0.65;
+    const koGround = options.groundHeightAt?.(enemy.position.x, enemy.position.z);
+    if (koGround !== undefined && enemy.position.y < koGround) {
+      enemy.position.y = koGround;
+      enemy.velocity.x *= 0.5;
+      enemy.velocity.z *= 0.5;
+      enemy.velocity.y = 0;
+    }
     enemy.koTimer = Math.max(0, enemy.koTimer - dt);
     return decision;
   }
@@ -1025,7 +1033,13 @@ export function stepEnemyAI(
   enemy.speed = Math.hypot(vx, vy, vz);
 
   enemy.position.x += enemy.velocity.x * dt;
-  enemy.position.y = clamp(enemy.position.y + enemy.velocity.y * dt, 180, 1850);
+  // Terrain avoidance: keep a hard floor above the ground and force a climb when it is close
+  const ground = options.groundHeightAt?.(enemy.position.x, enemy.position.z) ?? -1000;
+  const clearance = enemy.position.y - ground;
+  if (clearance < 260) {
+    enemy.velocity.y = Math.max(enemy.velocity.y, (260 - clearance) * 0.55);
+  }
+  enemy.position.y = clamp(enemy.position.y + enemy.velocity.y * dt, Math.max(180, ground + 110), 1850);
   enemy.position.z += enemy.velocity.z * dt;
 
   // Hard perimeter safety net: slide along the arena wall instead of leaving it.
