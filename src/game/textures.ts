@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { createSeededRng } from './rng';
 import type { HudSnapshot } from './types';
 
 export interface LiveMfdCanvases {
@@ -10,6 +11,10 @@ export interface LiveMfdCanvases {
 export interface ProceduralTexturePack {
   hullAlbedo: THREE.CanvasTexture;
   hullBump: THREE.CanvasTexture;
+  hullNormal: THREE.DataTexture;
+  platingAlbedo: THREE.CanvasTexture;
+  platingNormal: THREE.DataTexture;
+  platingOrm: THREE.CanvasTexture;
   hostileHull: THREE.CanvasTexture;
   cloudPuff: THREE.CanvasTexture;
   glowSprite: THREE.CanvasTexture;
@@ -32,8 +37,40 @@ function makeCanvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingCo
   return [canvas, ctx];
 }
 
+
+/** Tangent-space normal map (OpenGL convention) from the red channel of a height canvas. */
+function normalMapFromHeight(ctx: CanvasRenderingContext2D, size: number, strength: number): THREE.DataTexture {
+  const src = ctx.getImageData(0, 0, size, size).data;
+  const out = new Uint8Array(size * size * 4);
+  const h = (x: number, y: number): number => src[(((y + size) % size) * size + ((x + size) % size)) * 4] / 255;
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const dx = (h(x + 1, y) - h(x - 1, y)) * strength;
+      const dy = (h(x, y + 1) - h(x, y - 1)) * strength;
+      // Canvas rows run downward while texture v runs upward, hence +dy for the green channel
+      const nx = -dx;
+      const ny = dy;
+      const inv = 1 / Math.hypot(nx, ny, 1);
+      const i = (y * size + x) * 4;
+      out[i] = Math.round((nx * inv * 0.5 + 0.5) * 255);
+      out[i + 1] = Math.round((ny * inv * 0.5 + 0.5) * 255);
+      out[i + 2] = Math.round((inv * 0.5 + 0.5) * 255);
+      out[i + 3] = 255;
+    }
+  }
+  const tex = new THREE.DataTexture(out, size, size, THREE.RGBAFormat, THREE.UnsignedByteType);
+  tex.colorSpace = THREE.NoColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.generateMipmaps = true;
+  tex.needsUpdate = true;
+  return tex;
+}
+
 export function createProceduralTextures(maxAnisotropy: number): ProceduralTexturePack {
-  const textures: THREE.CanvasTexture[] = [];
+  const textures: THREE.Texture[] = [];
 
   const finalize = (tex: THREE.CanvasTexture, isColor: boolean, repeat = 1): THREE.CanvasTexture => {
     tex.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
@@ -168,6 +205,8 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     }
   }
   const hullBump = finalize(new THREE.CanvasTexture(bumpC), false, 2);
+  const hullNormal = normalMapFromHeight(bCtx, 512, 2.6);
+  textures.push(hullNormal);
 
   // 2. Hostile obsidian-violet energy armor texture with faceted plate seams
   const [ehC, ehCtx] = makeCanvas(256, 256);
@@ -271,9 +310,129 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   pdCtx.stroke();
   const platformDeck = finalize(new THREE.CanvasTexture(pdC), true, 1);
 
+
+  // 7. Industrial plating (albedo + normal + ORM) for towers, platforms and hostile hulls
+  const PL = 512;
+  const [, plHCtx] = makeCanvas(PL, PL);
+  const [plA, plACtx] = makeCanvas(PL, PL);
+  const [plO, plOCtx] = makeCanvas(PL, PL);
+  plHCtx.fillStyle = '#808080';
+  plHCtx.fillRect(0, 0, PL, PL);
+  plACtx.fillStyle = '#8d97a6';
+  plACtx.fillRect(0, 0, PL, PL);
+  plOCtx.fillStyle = 'rgb(0,150,140)';
+  plOCtx.fillRect(0, 0, PL, PL);
+  const prng = createSeededRng(0x51a7e);
+  const plateEdges: number[][] = [];
+  for (let row = 0; row < 8; row++) {
+    const edges: number[] = [0];
+    let x = 0;
+    while (x < PL) {
+      const w = 64 + Math.floor(prng() * 3) * 32;
+      const ww = Math.min(w, PL - x);
+      const hs = Math.floor((prng() - 0.5) * 24);
+      plHCtx.fillStyle = `rgb(${128 + hs},${128 + hs},${128 + hs})`;
+      plHCtx.fillRect(x, row * 64, ww, 64);
+      const tint = Math.floor((prng() - 0.5) * 30);
+      plACtx.fillStyle = `rgb(${141 + tint},${151 + tint},${166 + tint})`;
+      plACtx.fillRect(x, row * 64, ww, 64);
+      plOCtx.fillStyle = `rgb(0,${150 + Math.floor((prng() - 0.5) * 60)},${140 + Math.floor((prng() - 0.5) * 50)})`;
+      plOCtx.fillRect(x, row * 64, ww, 64);
+      x += ww;
+      if (x < PL) edges.push(x);
+    }
+    plateEdges.push(edges);
+  }
+  // Recessed seams between plates
+  for (let row = 0; row < 8; row++) {
+    const y = row * 64;
+    plHCtx.fillStyle = '#2c2c2c';
+    plHCtx.fillRect(0, y, PL, 3);
+    plACtx.fillStyle = 'rgba(10,14,20,0.8)';
+    plACtx.fillRect(0, y, PL, 2);
+    plOCtx.fillStyle = 'rgb(0,235,110)';
+    plOCtx.fillRect(0, y, PL, 2);
+    for (const ex of plateEdges[row]) {
+      plHCtx.fillStyle = '#2c2c2c';
+      plHCtx.fillRect(ex, y, 3, 64);
+      plACtx.fillStyle = 'rgba(10,14,20,0.8)';
+      plACtx.fillRect(ex, y, 2, 64);
+    }
+  }
+  // Rivet rows, weathering streaks, vents and hazard markings
+  for (let row = 0; row < 8; row++) {
+    const y = row * 64;
+    for (let x = 8; x < PL; x += 16) {
+      plHCtx.fillStyle = '#d0d0d0';
+      plHCtx.fillRect(x, y + 7, 3, 3);
+      plHCtx.fillRect(x, y + 54, 3, 3);
+      plACtx.fillStyle = 'rgba(205,214,228,0.32)';
+      plACtx.fillRect(x, y + 7, 2, 2);
+      plACtx.fillRect(x, y + 54, 2, 2);
+    }
+    for (let s = 0; s < 5; s++) {
+      const sx = Math.floor(prng() * PL);
+      const len = 18 + Math.floor(prng() * 40);
+      const grad = plACtx.createLinearGradient(0, y + 3, 0, y + 3 + len);
+      grad.addColorStop(0, 'rgba(24,18,12,0.34)');
+      grad.addColorStop(1, 'rgba(24,18,12,0)');
+      plACtx.fillStyle = grad;
+      plACtx.fillRect(sx, y + 3, 3 + Math.floor(prng() * 5), len);
+      plOCtx.fillStyle = 'rgba(0,235,120,0.5)';
+      plOCtx.fillRect(sx, y + 3, 5, len);
+    }
+  }
+  for (let v = 0; v < 6; v++) {
+    const vx = 16 + Math.floor(prng() * (PL - 96));
+    const vy = Math.floor(prng() * 8) * 64 + 16;
+    plHCtx.fillStyle = '#1c1c1c';
+    plHCtx.fillRect(vx, vy, 48, 30);
+    plACtx.fillStyle = '#0c1016';
+    plACtx.fillRect(vx, vy, 48, 30);
+    plOCtx.fillStyle = 'rgb(0,240,90)';
+    plOCtx.fillRect(vx, vy, 48, 30);
+    for (let k = 0; k < 5; k++) {
+      plHCtx.fillStyle = '#a8a8a8';
+      plHCtx.fillRect(vx + 3, vy + 4 + k * 5, 42, 2);
+      plACtx.fillStyle = '#39424e';
+      plACtx.fillRect(vx + 3, vy + 4 + k * 5, 42, 2);
+    }
+  }
+  // Hazard stripe band and stencils
+  plACtx.save();
+  plACtx.beginPath();
+  plACtx.rect(0, 3 * 64 + 22, PL, 18);
+  plACtx.clip();
+  for (let x = -32; x < PL + 32; x += 28) {
+    plACtx.fillStyle = '#d9a520';
+    plACtx.beginPath();
+    plACtx.moveTo(x, 3 * 64 + 40);
+    plACtx.lineTo(x + 14, 3 * 64 + 40);
+    plACtx.lineTo(x + 32, 3 * 64 + 22);
+    plACtx.lineTo(x + 18, 3 * 64 + 22);
+    plACtx.closePath();
+    plACtx.fill();
+  }
+  plACtx.restore();
+  plOCtx.fillStyle = 'rgb(0,200,60)';
+  plOCtx.fillRect(0, 3 * 64 + 22, PL, 18);
+  plACtx.fillStyle = 'rgba(226,234,244,0.6)';
+  plACtx.font = 'bold 13px monospace';
+  plACtx.fillText('SECTOR 07 // LOAD CLASS IV', 14, 64 + 34);
+  plACtx.fillText('CAUTION', 300, 5 * 64 + 34);
+  plACtx.fillText('VX-LIFT 12', 150, 7 * 64 + 34);
+  const platingAlbedo = finalize(new THREE.CanvasTexture(plA), true, 1);
+  const platingOrm = finalize(new THREE.CanvasTexture(plO), false, 1);
+  const platingNormal = normalMapFromHeight(plHCtx, PL, 3.2);
+  textures.push(platingNormal);
+
   const pack: ProceduralTexturePack = {
     hullAlbedo,
     hullBump,
+    hullNormal,
+    platingAlbedo,
+    platingNormal,
+    platingOrm,
     hostileHull,
     cloudPuff,
     glowSprite,

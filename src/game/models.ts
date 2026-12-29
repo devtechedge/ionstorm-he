@@ -2,6 +2,76 @@ import * as THREE from 'three';
 import type { EnemyArchetype, StructureEntity } from './types';
 import type { ProceduralTexturePack } from './textures';
 
+/** Scales a geometry's UVs so tiling textures keep a constant world-space density. */
+export function scaleUV<T extends THREE.BufferGeometry>(geo: T, su: number, sv: number): T {
+  const uv = geo.attributes.uv as THREE.BufferAttribute | undefined;
+  if (uv) {
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * su, uv.getY(i) * sv);
+    uv.needsUpdate = true;
+  }
+  return geo;
+}
+
+/** Smooth lofted body from superellipse cross-sections ordered nose (-Z) to tail (+Z). */
+function loftBody(
+  sections: Array<{ z: number; w: number; h: number; y: number; n?: number }>,
+  radial = 28
+): THREE.BufferGeometry {
+  const rings = sections.length;
+  const pos: number[] = [];
+  const uv: number[] = [];
+  const idx: number[] = [];
+  for (let r = 0; r < rings; r++) {
+    const s = sections[r];
+    const e = 2 / (s.n ?? 2.6);
+    for (let k = 0; k <= radial; k++) {
+      const a = (k / radial) * Math.PI * 2;
+      const c = Math.cos(a);
+      const sn = Math.sin(a);
+      pos.push(
+        s.w * Math.sign(c) * Math.pow(Math.abs(c), e),
+        s.y + s.h * Math.sign(sn) * Math.pow(Math.abs(sn), e),
+        s.z
+      );
+      uv.push((k / radial) * 4, (s.z + 11) / 6);
+    }
+  }
+  for (let r = 0; r < rings - 1; r++) {
+    for (let k = 0; k < radial; k++) {
+      const a = r * (radial + 1) + k;
+      const b = a + 1;
+      const c = a + radial + 1;
+      const d = c + 1;
+      idx.push(a, b, c, b, d, c);
+    }
+  }
+  const last = sections[rings - 1];
+  const centerIdx = pos.length / 3;
+  pos.push(0, last.y, last.z);
+  uv.push(0.5, 1);
+  const ringStart = (rings - 1) * (radial + 1);
+  for (let k = 0; k < radial; k++) idx.push(ringStart + k, ringStart + k + 1, centerIdx);
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+  // Stitch normals across the UV seam
+  const nrm = geo.attributes.normal as THREE.BufferAttribute;
+  for (let r = 0; r < rings; r++) {
+    const a = r * (radial + 1);
+    const b = a + radial;
+    const nx = nrm.getX(a) + nrm.getX(b);
+    const ny = nrm.getY(a) + nrm.getY(b);
+    const nz = nrm.getZ(a) + nrm.getZ(b);
+    const inv = 1 / (Math.hypot(nx, ny, nz) || 1);
+    nrm.setXYZ(a, nx * inv, ny * inv, nz * inv);
+    nrm.setXYZ(b, nx * inv, ny * inv, nz * inv);
+  }
+  return geo;
+}
+
 export interface PlayerJetRig {
   root: THREE.Group;
   afterburners: THREE.Mesh[];
@@ -37,86 +107,71 @@ export interface EnemyMeshRig {
 export function buildVX9Wraith(tex: ProceduralTexturePack, isSoftwareGl: boolean): PlayerJetRig {
   const root = new THREE.Group();
 
-  const hullMat = new THREE.MeshStandardMaterial({
+  const hullMat = new THREE.MeshPhysicalMaterial({
     map: tex.hullAlbedo,
-    bumpMap: tex.hullBump,
-    bumpScale: 0.09,
-    color: 0xd4dfec,
-    metalness: 0.65,
-    roughness: 0.32,
+    normalMap: tex.hullNormal,
+    normalScale: new THREE.Vector2(0.9, 0.9),
+    color: 0xcfd9e6,
+    metalness: 0.55,
+    roughness: 0.42,
+    clearcoat: 0.5,
+    clearcoatRoughness: 0.35,
   });
 
   const darkTrimMat = new THREE.MeshStandardMaterial({
-    color: 0x161f2b,
-    metalness: 0.78,
-    roughness: 0.38,
+    color: 0x1a2330,
+    metalness: 0.7,
+    roughness: 0.42,
+    normalMap: tex.hullNormal,
+    normalScale: new THREE.Vector2(0.6, 0.6),
   });
 
   const titaniumMat = new THREE.MeshStandardMaterial({
     color: 0xa2b1c2,
     metalness: 0.9,
-    roughness: 0.2,
+    roughness: 0.24,
   });
 
   const canopyMat = new THREE.MeshPhysicalMaterial({
-    color: 0xf7be6e,
-    metalness: 0.22,
-    roughness: 0.06,
+    color: 0x8a6a2c,
+    metalness: 0.9,
+    roughness: 0.08,
     transparent: true,
-    opacity: isSoftwareGl ? 0.56 : 0.68,
+    opacity: isSoftwareGl ? 0.66 : 0.82,
     clearcoat: 1.0,
-    clearcoatRoughness: 0.05,
+    clearcoatRoughness: 0.04,
+    envMapIntensity: 1.4,
   });
 
-  const cyanGlowMat = new THREE.MeshBasicMaterial({ color: 0x22d3ee });
-  const navRedMat = new THREE.MeshBasicMaterial({ color: 0xfb7185 });
-  const navGreenMat = new THREE.MeshBasicMaterial({ color: 0x34d399 });
+  const cyanGlowMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0x22d3ee).multiplyScalar(1.8) });
+  const navRedMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0xfb7185).multiplyScalar(2.2) });
+  const navGreenMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0x34d399).multiplyScalar(2.2) });
 
-  // Central sculpted blended chine fuselage
-  const fuselageGeo = new THREE.CylinderGeometry(0.46, 1.18, 11.6, 12);
-  fuselageGeo.rotateX(Math.PI / 2);
-  fuselageGeo.scale(1.52, 0.5, 1.0);
-  const fuselage = new THREE.Mesh(fuselageGeo, hullMat);
-  root.add(fuselage);
-
-  // Side stealth chines blending fuselage into wing roots
-  const chineShape = new THREE.Shape();
-  chineShape.moveTo(0.8, 5.4);
-  chineShape.lineTo(1.98, 1.75);
-  chineShape.lineTo(1.96, -4.65);
-  chineShape.lineTo(0.76, -5.2);
-  chineShape.closePath();
-  const chineGeo = new THREE.ExtrudeGeometry(chineShape, {
-    depth: 0.22,
-    bevelEnabled: true,
-    bevelThickness: 0.06,
-    bevelSize: 0.06,
-    bevelSegments: 2,
-  });
-  chineGeo.rotateX(-Math.PI / 2);
-  const chineR = new THREE.Mesh(chineGeo, darkTrimMat);
-  chineR.position.set(0, -0.11, -0.5);
-  root.add(chineR);
-  const chineL = new THREE.Mesh(chineGeo, darkTrimMat);
-  chineL.scale.x = -1;
-  chineL.position.set(0, -0.11, -0.5);
-  root.add(chineL);
-
-  // Sharp stealth nose cone + dielectric radome collar + EO/IR chin pod + pitot
-  const noseGeo = new THREE.ConeGeometry(0.66, 5.2, 12);
-  noseGeo.rotateX(-Math.PI / 2);
-  noseGeo.scale(1.22, 0.54, 1.0);
-  const nose = new THREE.Mesh(noseGeo, darkTrimMat);
-  nose.position.set(0, -0.04, -7.75);
-  root.add(nose);
-
-  const noseCollar = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.58, 0.64, 0.35, 12).rotateX(Math.PI / 2),
-    titaniumMat
+  // Lofted blended fuselage: superellipse cross-sections from nose tip to tail (nose points -Z)
+  const bodySections = [
+    { z: -10.6, w: 0.03, h: 0.03, y: -0.06, n: 2.0 },
+    { z: -9.6, w: 0.2, h: 0.13, y: -0.05, n: 2.1 },
+    { z: -8.2, w: 0.38, h: 0.24, y: -0.04, n: 2.2 },
+    { z: -6.6, w: 0.56, h: 0.36, y: -0.02, n: 2.3 },
+    { z: -5.0, w: 0.72, h: 0.46, y: 0.0, n: 2.4 },
+    { z: -3.2, w: 0.86, h: 0.56, y: 0.03, n: 2.5 },
+    { z: -1.2, w: 1.12, h: 0.62, y: 0.03, n: 2.7 },
+    { z: 1.0, w: 1.42, h: 0.62, y: 0.0, n: 2.9 },
+    { z: 3.4, w: 1.58, h: 0.58, y: 0.0, n: 3.0 },
+    { z: 5.4, w: 1.52, h: 0.52, y: 0.0, n: 3.0 },
+    { z: 6.2, w: 1.36, h: 0.44, y: 0.0, n: 3.0 },
+  ];
+  root.add(new THREE.Mesh(loftBody(bodySections), hullMat));
+  // Dielectric radome over the nose tip
+  root.add(
+    new THREE.Mesh(
+      loftBody(
+        bodySections.slice(0, 3).map((s) => ({ ...s, w: s.w * 1.03 + 0.004, h: s.h * 1.03 + 0.004 })),
+        20
+      ),
+      darkTrimMat
+    )
   );
-  noseCollar.scale.set(1.24, 0.58, 1);
-  noseCollar.position.set(0, -0.03, -5.2);
-  root.add(noseCollar);
 
   const irstPod = new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 8), canopyMat);
   irstPod.scale.set(0.95, 0.72, 1.3);
@@ -127,38 +182,17 @@ export function buildVX9Wraith(tex: ProceduralTexturePack, isSoftwareGl: boolean
   pitot.position.set(0, -0.05, -10.75);
   root.add(pitot);
 
-  // Sculpted dorsal spine, refueling hatch, & twin avionics blade antennae
-  const spineShape = new THREE.Shape();
-  spineShape.moveTo(-0.62, 0);
-  spineShape.lineTo(0.62, 0);
-  spineShape.lineTo(0.42, 0.42);
-  spineShape.lineTo(-0.42, 0.42);
-  spineShape.closePath();
-  const spineGeo = new THREE.ExtrudeGeometry(spineShape, { depth: 6.8, bevelEnabled: true, bevelThickness: 0.12, bevelSize: 0.06, bevelSegments: 2 });
-  const spine = new THREE.Mesh(spineGeo, hullMat);
-  spine.position.set(0, 0.22, -1.9);
-  root.add(spine);
-
   const ant = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.38, 0.62), titaniumMat);
-  ant.position.set(0, 0.86, 0.35);
+  ant.position.set(0, 0.72, 0.35);
   ant.rotation.x = -0.28;
   root.add(ant);
   const antRear = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.26, 0.44), darkTrimMat);
-  antRear.position.set(0, 0.78, 2.25);
+  antRear.position.set(0, 0.66, 2.25);
   antRear.rotation.x = -0.3;
   root.add(antRear);
 
-  // Dark cockpit tub & pilot ejection headrest visible beneath amber-gold bubble canopy
-  const tub = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.32, 2.35), darkTrimMat);
-  tub.position.set(0, 0.32, -2.6);
-  root.add(tub);
-  const headrest = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.42, 0.24), titaniumMat);
-  headrest.position.set(0, 0.56, -1.95);
-  headrest.rotation.x = -0.18;
-  root.add(headrest);
-
-  // Bubble amber-gold canopy + sculpted front/rear arch frames
-  const canopyGeo = new THREE.SphereGeometry(0.76, 20, 14);
+  // Gold-tinted bubble canopy + sculpted front/rear arch frames
+  const canopyGeo = new THREE.SphereGeometry(0.76, 24, 16);
   canopyGeo.scale(0.84, 0.62, 2.75);
   const canopy = new THREE.Mesh(canopyGeo, canopyMat);
   canopy.position.set(0, 0.52, -2.55);
@@ -174,7 +208,7 @@ export function buildVX9Wraith(tex: ProceduralTexturePack, isSoftwareGl: boolean
   frontArch.rotation.x = -0.52;
   root.add(frontArch);
 
-  // Swept cranked-arrow delta wings (extruded w/ beveled airfoil edge) + leading-edge titanium strips
+  // Swept cranked-arrow delta wings (extruded w/ beveled airfoil edge)
   const wingShape = new THREE.Shape();
   wingShape.moveTo(0.85, 2.05);
   wingShape.lineTo(6.35, -2.45);
@@ -191,6 +225,7 @@ export function buildVX9Wraith(tex: ProceduralTexturePack, isSoftwareGl: boolean
     bevelSegments: 2,
   });
   wingGeo.rotateX(-Math.PI / 2);
+  scaleUV(wingGeo, 0.22, 0.22);
 
   const rightWing = new THREE.Mesh(wingGeo, hullMat);
   rightWing.position.set(0.2, -0.1, -0.4);
@@ -215,8 +250,15 @@ export function buildVX9Wraith(tex: ProceduralTexturePack, isSoftwareGl: boolean
   canardShape.lineTo(1.65, -0.95);
   canardShape.lineTo(0, -0.55);
   canardShape.closePath();
-  const canardGeo = new THREE.ExtrudeGeometry(canardShape, { depth: 0.08, bevelEnabled: true, bevelThickness: 0.025, bevelSize: 0.025, bevelSegments: 1 });
+  const canardGeo = new THREE.ExtrudeGeometry(canardShape, {
+    depth: 0.08,
+    bevelEnabled: true,
+    bevelThickness: 0.025,
+    bevelSize: 0.025,
+    bevelSegments: 1,
+  });
   canardGeo.rotateX(-Math.PI / 2);
+  scaleUV(canardGeo, 0.3, 0.3);
   const canardR = new THREE.Mesh(canardGeo, titaniumMat);
   canardR.position.set(0.92, -0.02, -4.45);
   root.add(canardR);
@@ -240,9 +282,16 @@ export function buildVX9Wraith(tex: ProceduralTexturePack, isSoftwareGl: boolean
   tailShape.lineTo(1.75, 2.45);
   tailShape.lineTo(0.85, 2.45);
   tailShape.closePath();
-  const tailGeo = new THREE.ExtrudeGeometry(tailShape, { depth: 0.12, bevelEnabled: true, bevelThickness: 0.03, bevelSize: 0.03, bevelSegments: 1 });
+  const tailGeo = new THREE.ExtrudeGeometry(tailShape, {
+    depth: 0.12,
+    bevelEnabled: true,
+    bevelThickness: 0.03,
+    bevelSize: 0.03,
+    bevelSegments: 1,
+  });
   tailGeo.rotateY(Math.PI / 2);
   tailGeo.translate(-0.06, -1.0, 1.3);
+  scaleUV(tailGeo, 0.3, 0.3);
   const leftRudder = new THREE.Mesh(tailGeo, hullMat);
   leftRudder.position.set(-1.62, 1.05, 3.8);
   leftRudder.rotation.z = 0.36;
@@ -270,12 +319,12 @@ export function buildVX9Wraith(tex: ProceduralTexturePack, isSoftwareGl: boolean
   });
 
   // Twin serrated thrust-vectoring petal nozzles & dual-layer afterburner cones
-  const nozzleGeo = new THREE.CylinderGeometry(0.46, 0.59, 1.32, 16);
+  const nozzleGeo = new THREE.CylinderGeometry(0.46, 0.59, 1.32, 20);
   nozzleGeo.rotateX(Math.PI / 2);
   const petalGeo = new THREE.BoxGeometry(0.16, 0.08, 0.78);
-  const burnerOuterGeo = new THREE.ConeGeometry(0.46, 4.4, 12);
+  const burnerOuterGeo = new THREE.ConeGeometry(0.46, 4.4, 16);
   burnerOuterGeo.rotateX(Math.PI / 2);
-  const burnerInnerGeo = new THREE.ConeGeometry(0.24, 2.8, 10);
+  const burnerInnerGeo = new THREE.ConeGeometry(0.24, 2.8, 12);
   burnerInnerGeo.rotateX(Math.PI / 2);
   const burnerMat = new THREE.MeshBasicMaterial({
     color: 0x38e8ff,
@@ -321,8 +370,8 @@ export function buildVX9Wraith(tex: ProceduralTexturePack, isSoftwareGl: boolean
 
   // Under-wing weapon pylons, wingtip rails & finned AIM missiles
   const pylonGeo = new THREE.BoxGeometry(0.14, 0.34, 1.6);
-  const missileBodyGeo = new THREE.CylinderGeometry(0.1, 0.1, 2.3, 8).rotateX(Math.PI / 2);
-  const missileTipGeo = new THREE.ConeGeometry(0.1, 0.48, 8).rotateX(-Math.PI / 2);
+  const missileBodyGeo = new THREE.CylinderGeometry(0.1, 0.1, 2.3, 10).rotateX(Math.PI / 2);
+  const missileTipGeo = new THREE.ConeGeometry(0.1, 0.48, 10).rotateX(-Math.PI / 2);
   const missileFinGeo = new THREE.BoxGeometry(0.38, 0.03, 0.32);
   const mountMissile = (x: number, y: number, z: number) => {
     const grp = new THREE.Group();
@@ -351,7 +400,6 @@ export function buildVX9Wraith(tex: ProceduralTexturePack, isSoftwareGl: boolean
     root.add(pylon);
     mountMissile(x, -0.44, z - 0.1);
   });
-  // Wingtip launch rails + slim missiles
   [-6.62, 6.62].forEach((x) => {
     const rail = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.12, 2.0), darkTrimMat);
     rail.position.set(x, 0.02, 2.6);
@@ -584,16 +632,20 @@ export function buildEnemyMesh(
 
   const mainMat = new THREE.MeshStandardMaterial({
     map: isFriendly ? tex.hullAlbedo : tex.hostileHull,
+    normalMap: isFriendly ? tex.hullNormal : tex.platingNormal,
+    normalScale: new THREE.Vector2(0.8, 0.8),
     color: hullColor,
-    metalness: 0.72,
-    roughness: 0.34,
+    metalness: 0.7,
+    roughness: 0.36,
     transparent: archetype === 'phantom',
     opacity: 1,
   });
   const trimMat = new THREE.MeshStandardMaterial({
     color: isFriendly ? 0x8ea4b8 : 0x4b3863,
     metalness: 0.85,
-    roughness: 0.24,
+    roughness: 0.26,
+    normalMap: tex.platingNormal,
+    normalScale: new THREE.Vector2(0.6, 0.6),
     transparent: archetype === 'phantom',
     opacity: 1,
   });
@@ -902,91 +954,181 @@ export function buildEnemyMesh(
   return { root, hitMaterials, shieldShell, cloakMaterials, spinner, telegraphLight, componentMeshes };
 }
 
-export function buildStructureMesh(st: StructureEntity, tex: ProceduralTexturePack): THREE.Group {
+export function buildStructureMesh(st: StructureEntity, tex: ProceduralTexturePack, seaLevel = 0): THREE.Group {
   const grp = new THREE.Group();
   grp.position.set(st.position.x, st.position.y, st.position.z);
 
-  const metalMat = new THREE.MeshStandardMaterial({
-    color: st.friendly ? 0x4b5c72 : 0x2a1c38,
-    metalness: 0.72,
-    roughness: 0.4,
-  });
+  const plating = (color: number, emissive = 0x000000, emissiveIntensity = 0): THREE.MeshStandardMaterial =>
+    new THREE.MeshStandardMaterial({
+      map: tex.platingAlbedo,
+      normalMap: tex.platingNormal,
+      roughnessMap: tex.platingOrm,
+      metalnessMap: tex.platingOrm,
+      roughness: 1,
+      metalness: 1,
+      color,
+      emissive,
+      emissiveIntensity,
+    });
+
+  const glow = (hex: number, intensity = 2.2): THREE.MeshBasicMaterial =>
+    new THREE.MeshBasicMaterial({ color: new THREE.Color(hex).multiplyScalar(intensity) });
+
+  const cylGeo = (rt: number, rb: number, h: number, seg: number, tile = 40): THREE.BufferGeometry =>
+    scaleUV(new THREE.CylinderGeometry(rt, rb, h, seg), (Math.PI * (rt + rb)) / tile, h / tile);
+  const boxGeo = (w: number, h: number, d: number, tile = 16): THREE.BufferGeometry =>
+    scaleUV(new THREE.BoxGeometry(w, h, d), Math.max(w, d) / tile, h / tile);
+  const torusGeo = (R: number, r: number, tile = 24, arc = Math.PI * 2): THREE.BufferGeometry =>
+    scaleUV(new THREE.TorusGeometry(R, r, 12, 56, arc), (2 * Math.PI * R) / tile, (2 * Math.PI * r) / tile);
+
+  // Distance from the structure origin down to the sea surface
+  const toSea = Math.max(0, st.position.y - seaLevel);
 
   if (st.kind === 'relay_ring' || st.kind === 'extraction_gate') {
     const col = st.kind === 'extraction_gate' ? 0xf5a524 : 0x22d3ee;
-    const ring = new THREE.Mesh(
-      new THREE.TorusGeometry(st.radius * 0.85, 3.2, 10, 32),
-      new THREE.MeshStandardMaterial({
-        color: col,
-        emissive: col,
-        emissiveIntensity: 1.4,
-        roughness: 0.25,
-      })
-    );
+    const ring = new THREE.Mesh(torusGeo(st.radius * 0.85, 3.2, 8), plating(0xffffff, col, 0.35));
     grp.add(ring);
-    // Directional chevron arrow notches indicating valid approach side
+    const strip = new THREE.Mesh(new THREE.TorusGeometry(st.radius * 0.85 - 3.3, 0.55, 8, 72), glow(col, 2.4));
+    grp.add(strip);
     for (let i = 0; i < 4; i++) {
       const a = (i * Math.PI) / 2;
-      const fin = new THREE.Mesh(new THREE.BoxGeometry(10, 22, 6), metalMat);
+      const fin = new THREE.Mesh(boxGeo(10, 22, 6, 6), plating(0xd0d6de));
       fin.position.set(Math.cos(a) * st.radius * 0.96, Math.sin(a) * st.radius * 0.96, 0);
       fin.rotation.z = a + Math.PI / 2;
       grp.add(fin);
     }
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2 + Math.PI / 12;
+      const pod = new THREE.Mesh(new THREE.SphereGeometry(1.1, 8, 8), glow(col, 2.6));
+      pod.position.set(Math.cos(a) * st.radius * 0.85, Math.sin(a) * st.radius * 0.85, 3.4);
+      grp.add(pod);
+    }
   } else if (st.kind === 'platform') {
-    const deck = new THREE.Mesh(
-      new THREE.CylinderGeometry(st.radius, st.radius * 0.85, 18, 12),
-      new THREE.MeshStandardMaterial({ map: tex.platformDeck, metalness: 0.55, roughness: 0.48 })
+    const top = new THREE.Mesh(
+      scaleUV(
+        new THREE.CircleGeometry(st.radius, 64).rotateX(-Math.PI / 2),
+        (2 * st.radius) / 16,
+        (2 * st.radius) / 16
+      ),
+      plating(0xb8c0cc)
     );
-    grp.add(deck);
-    const pylon = new THREE.Mesh(new THREE.CylinderGeometry(28, 12, 340, 8), metalMat);
-    pylon.position.y = -175;
+    top.position.y = 9;
+    grp.add(top);
+    const paint = (hex: number): THREE.MeshStandardMaterial =>
+      new THREE.MeshStandardMaterial({
+        color: hex,
+        roughness: 0.65,
+        metalness: 0.05,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -4,
+      });
+    const ringA = new THREE.Mesh(
+      new THREE.RingGeometry(st.radius * 0.56, st.radius * 0.6, 64).rotateX(-Math.PI / 2),
+      paint(0xf5a524)
+    );
+    ringA.position.y = 9.25;
+    grp.add(ringA);
+    const ringB = new THREE.Mesh(
+      new THREE.RingGeometry(st.radius * 0.33, st.radius * 0.36, 64).rotateX(-Math.PI / 2),
+      paint(0x22d3ee)
+    );
+    ringB.position.y = 9.25;
+    grp.add(ringB);
+    for (let i = 0; i < 4; i++) {
+      const a = (i * Math.PI) / 2;
+      const bar = new THREE.Mesh(
+        new THREE.PlaneGeometry(3, st.radius * 0.34).rotateX(-Math.PI / 2),
+        paint(0xe2e8f0)
+      );
+      bar.position.set(Math.cos(a) * st.radius * 0.79, 9.25, Math.sin(a) * st.radius * 0.79);
+      bar.rotation.y = -a + Math.PI / 2;
+      grp.add(bar);
+    }
+    // Deck clutter: cargo modules and a control tower break up the flat disc
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2 + 0.2;
+      const cargo = new THREE.Mesh(
+        boxGeo(14 + (i % 3) * 4, 7 + (i % 2) * 4, 9, 10),
+        plating(i % 2 === 0 ? 0xc8ccd2 : 0x8fa3b8)
+      );
+      cargo.position.set(Math.cos(a) * st.radius * 0.86, 9 + 3.5 + (i % 2) * 2, Math.sin(a) * st.radius * 0.86);
+      cargo.rotation.y = -a;
+      grp.add(cargo);
+    }
+    const tower = new THREE.Mesh(cylGeo(7, 9, 46, 12, 12), plating(0xd0d6de));
+    tower.position.set(-st.radius * 0.7, 9 + 23, -st.radius * 0.25);
+    grp.add(tower);
+    const towerCab = new THREE.Mesh(cylGeo(11, 8, 9, 12, 12), plating(0x9fb4cc, 0x22d3ee, 0.25));
+    towerCab.position.set(-st.radius * 0.7, 9 + 50, -st.radius * 0.25);
+    grp.add(towerCab);
+    const skirt = new THREE.Mesh(
+      scaleUV(
+        new THREE.CylinderGeometry(st.radius, st.radius * 0.85, 18, 64, 1, true),
+        (2 * Math.PI * st.radius) / 14,
+        18 / 14
+      ),
+      plating(0xffffff)
+    );
+    grp.add(skirt);
+    const rail = new THREE.Mesh(torusGeo(st.radius - 1.5, 0.8, 8), plating(0xc8ccd2));
+    rail.rotation.x = Math.PI / 2;
+    rail.position.y = 11;
+    grp.add(rail);
+    const pylonH = Math.max(40, toSea - 9);
+    const pylon = new THREE.Mesh(cylGeo(28, 16, pylonH, 24), plating(0xffffff));
+    pylon.position.y = -9 - pylonH / 2;
     grp.add(pylon);
-    const beaconMat = new THREE.MeshBasicMaterial({ color: 0x22d3ee });
+    const base = new THREE.Mesh(cylGeo(18, 44, 36, 24), plating(0xb8bcc4));
+    base.position.y = -9 - pylonH + 18;
+    grp.add(base);
+    const beaconMat = glow(0x22d3ee, 2.4);
     for (let i = 0; i < 4; i++) {
       const ang = (i * Math.PI) / 2 + Math.PI / 4;
-      const spire = new THREE.Mesh(new THREE.CylinderGeometry(2.5, 4.5, 72, 6), metalMat);
+      const spire = new THREE.Mesh(cylGeo(2.5, 4.5, 72, 10, 8), plating(0xd0d6de));
       spire.position.set(Math.cos(ang) * (st.radius - 16), 36, Math.sin(ang) * (st.radius - 16));
       grp.add(spire);
-      const lamp = new THREE.Mesh(new THREE.SphereGeometry(5.5, 8, 8), beaconMat);
+      const lamp = new THREE.Mesh(new THREE.SphereGeometry(3.2, 10, 10), beaconMat);
       lamp.position.set(Math.cos(ang) * (st.radius - 16), 74, Math.sin(ang) * (st.radius - 16));
       grp.add(lamp);
     }
+    for (let i = 0; i < 16; i++) {
+      const ang = (i / 16) * Math.PI * 2;
+      const lamp = new THREE.Mesh(new THREE.SphereGeometry(1.2, 8, 8), glow(i % 2 === 0 ? 0xf5a524 : 0x22d3ee, 2.2));
+      lamp.position.set(Math.cos(ang) * (st.radius - 3), 10.5, Math.sin(ang) * (st.radius - 3));
+      grp.add(lamp);
+    }
   } else if (st.kind === 'harvester') {
-    const tower = new THREE.Mesh(new THREE.CylinderGeometry(16, 44, 340, 8), metalMat);
-    tower.position.y = -30;
+    const towerH = Math.max(200, toSea + 150);
+    const tower = new THREE.Mesh(cylGeo(16, 44, towerH, 24), plating(0xd8c8e8));
+    tower.position.y = 150 - towerH / 2;
     grp.add(tower);
     const core = new THREE.Mesh(
       new THREE.OctahedronGeometry(34, 1),
-      new THREE.MeshStandardMaterial({
-        color: 0xd946ef,
-        emissive: 0xd946ef,
-        emissiveIntensity: 1.6,
-        roughness: 0.12,
-      })
+      new THREE.MeshStandardMaterial({ color: 0xd946ef, emissive: 0xd946ef, emissiveIntensity: 2.4, roughness: 0.12 })
     );
     core.position.y = 45;
     grp.add(core);
+    const ringMat = glow(0xf43f5e, 2.4);
     for (let i = 0; i < 3; i++) {
-      const ring = new THREE.Mesh(
-        new THREE.TorusGeometry(58, 3.2, 8, 28),
-        new THREE.MeshBasicMaterial({ color: 0xf43f5e })
-      );
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(58, 2.4, 10, 56), ringMat);
       ring.position.y = -10 + i * 52;
       ring.rotation.x = Math.PI / 2;
       grp.add(ring);
     }
   } else if (st.kind === 'lift_tower') {
-    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(24, 58, 3400, 12), metalMat);
-    shaft.position.y = 400;
+    const shaftH = Math.max(400, toSea + 2100);
+    const shaft = new THREE.Mesh(cylGeo(24, 58, shaftH, 28), plating(0xd0d8e4));
+    shaft.position.y = 2100 - shaftH / 2;
     grp.add(shaft);
     const ringMat = new THREE.MeshStandardMaterial({
       color: 0x3b82f6,
       emissive: 0x22d3ee,
-      emissiveIntensity: 1.1,
+      emissiveIntensity: 2.0,
       roughness: 0.2,
     });
     for (let y = -500; y <= 1300; y += 340) {
-      const collar = new THREE.Mesh(new THREE.TorusGeometry(115, 7.5, 10, 28), ringMat);
+      const collar = new THREE.Mesh(torusGeo(115, 7.5, 12), ringMat);
       collar.position.y = y;
       collar.rotation.x = Math.PI / 2;
       grp.add(collar);
