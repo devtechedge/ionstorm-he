@@ -50,7 +50,7 @@ E2E_BASE_URL=https://ionstorm-air-combat-devtechedge1.vercel.app bun run test:e2
 
 Load the title screen at 1440x900 and 844x390 (mobile landscape) and confirm:
 
-1. All four operations launch from the Operations panel and show their objectives in the HUD.
+1. All five operations launch from the Operations panel and show their objectives in the HUD.
 2. Cannon, missiles, ion pulse, flares, shield burst and the wingman bar respond on desktop and touch.
 3. Rotating a phone to portrait pauses the sortie behind the rotate-to-landscape dialog and resumes on rotation.
 4. The pause menu can open Settings and start Combat Replay playback with scrubbing.

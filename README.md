@@ -121,7 +121,7 @@ src/game/
   weapons.ts          Lead solver, time-of-flight gun lead, RWR bearings, Pro-Nav missiles & flare probability
   ai.ts               6 enemy archetypes, Archon-IX boss, BFM maneuvers, arena boundary & wingman AI
   missionDirector.ts  Wave triggers, formation offsets, objective dependency graph, bonuses & weather
-  missions.ts         All 4 seeded campaign operations
+  missions.ts         All 5 seeded campaign operations
   environment.ts      Distinct per-mission procedural atmospheres & landmarks
   replay.ts           Bounded ring-buffer flight & combat recorder
   hud.ts              Screen anchor helper for on-screen and frame-edge HUD contacts
