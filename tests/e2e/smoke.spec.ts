@@ -56,6 +56,7 @@ test.describe('IONSTORM: SKYFRONT — OVERDRIVE V E2E suite', () => {
       await expect(page.getByText(c.marker).first()).toBeVisible();
       await expect(page.getByTestId('hud-speed')).toBeVisible();
       await expect(page.getByTestId('hud-alt')).toBeVisible();
+      await expect(page.getByTestId('hud-fps')).toContainText(/\d+ FPS/);
       if (c.id === 'ion_divide') {
         await expect(page.getByRole('button', { name: 'ATK' })).toBeVisible();
         await expect(page.getByRole('button', { name: 'FORM' })).toBeVisible();
@@ -158,6 +159,8 @@ test.describe('IONSTORM: SKYFRONT — OVERDRIVE V E2E suite', () => {
     await page.getByRole('button', { name: 'Controls & Settings' }).click();
     await expect(page.getByTestId('menu-content')).toBeVisible();
     await expect(page.getByText(/Control Opacity/i)).toBeVisible();
+    await expect(page.getByRole('button', { name: /Adaptive Res/i })).toBeVisible();
+    await expect(page.getByRole('button', { name: /FPS Counter/i })).toBeVisible();
     await page.getByRole('button', { name: /Close|Done/i }).first().click();
 
     // Enter Combat Replay from Pause modal and exercise play/pause, speed, camera & scrubber
