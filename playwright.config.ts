@@ -6,7 +6,9 @@ const externalBaseUrl = process.env.E2E_BASE_URL;
 
 export default defineConfig({
   testDir: './tests/e2e',
-  timeout: 60_000,
+  // The 0.6.0 world (sky bake, 200k-vertex terrain, ocean shader) takes ~9 s to load per
+  // mission under software GL, so the five-mission spec needs more than the old 60 s budget.
+  timeout: 150_000,
   expect: { timeout: 15_000 },
   fullyParallel: false,
   workers: 1,
