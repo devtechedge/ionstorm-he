@@ -2,6 +2,16 @@
 
 All notable changes to **IONSTORM: SKYFRONT** are documented in this file.
 
+## [0.6.1] - Adaptive performance and FPS readout
+
+### Added
+- **GPU tier detection (`src/game/performance.ts`)**: one WebGL probe reads the unmasked renderer, vendor and max texture size to classify software, low, mid and high GPUs; low and mid tiers cap the pixel-ratio ceiling from the quality preset.
+- **Dynamic resolution scaling**: a hysteresis controller tracks unclamped frame time, steps render scale between 50% and 100% in 10% increments with a 2 s warmup and 1.5 s cooldown, and applies the new pixel ratio to the renderer and HDR composer. Toggle under Settings as `Adaptive Res`; `?scale=0` disables it and `?scale=1` forces it on software GL for A/B testing.
+- **In-flight performance readout**: FPS, frame time, render scale and GPU tier in the top-right HUD with colour-coded thresholds, toggleable as `FPS Counter` in Settings. `window.__ionstorm.getPerformance()` exposes the same numbers plus the GPU renderer string under `?debug=1`.
+
+### Verified
+- 57 unit tests (six new performance tests), lint, typecheck, production build, and Playwright 5/5 locally under SwiftShader.
+
 ## [0.6.0] - Realism overhaul
 
 ### Added
