@@ -400,6 +400,7 @@ export function IonstormApp() {
           <FlightHud
             hud={hud}
             muted={profile.settings.muted}
+            showFps={profile.settings.showFps}
             onPause={handlePauseToggle}
             onCycleCamera={handleCycleCamera}
             onToggleMute={handleToggleMute}

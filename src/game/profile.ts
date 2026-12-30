@@ -99,6 +99,8 @@ export const DEFAULT_SETTINGS: ControlSettings = {
   muted: false,
   musicEnabled: true,
   quality: 'balanced',
+  dynamicResolution: true,
+  showFps: true,
   reducedMotion: false,
   difficulty: 'pilot',
   cameraMode: 'cockpit',
@@ -227,6 +229,8 @@ export function migrateProfile(raw: unknown): PilotProfile {
       muted: Boolean(s.muted),
       musicEnabled: typeof s.musicEnabled === 'boolean' ? s.musicEnabled : true,
       quality: s.quality === 'high' || s.quality === 'performance' ? s.quality : 'balanced',
+      dynamicResolution: typeof s.dynamicResolution === 'boolean' ? s.dynamicResolution : true,
+      showFps: typeof s.showFps === 'boolean' ? s.showFps : true,
       reducedMotion: Boolean(s.reducedMotion),
       difficulty: s.difficulty === 'ace' || s.difficulty === 'apex' ? s.difficulty : 'pilot',
       cameraMode:

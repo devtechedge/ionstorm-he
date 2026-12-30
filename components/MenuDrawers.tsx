@@ -433,6 +433,8 @@ export function MenuDrawers({
                       ['invertPitch', 'Invert Pitch'],
                       ['hapticsEnabled', 'Haptics'],
                       ['musicEnabled', 'Music Bed'],
+                      ['dynamicResolution', 'Adaptive Res'],
+                      ['showFps', 'FPS Counter'],
                       ['reducedMotion', 'Reduced Motion'],
                     ] as const
                   ).map(([key, label]) => (

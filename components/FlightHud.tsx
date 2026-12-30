@@ -13,6 +13,7 @@ interface FlightHudProps {
   onCycleTarget: () => void;
   onRestart: () => void;
   onWingmanCommand?: (cmd: WingmanCommand) => void;
+  showFps?: boolean;
 }
 
 const CAMERA_LABELS: Record<CameraMode, string> = {
@@ -40,7 +41,16 @@ export function FlightHud({
   onCycleTarget,
   onRestart,
   onWingmanCommand,
+  showFps = true,
 }: FlightHudProps) {
+  const fpsReady = hud.perf.fps > 0;
+  const fpsTone = !fpsReady
+    ? 'text-slate-300'
+    : hud.perf.fps >= 50
+      ? 'text-emerald-300'
+      : hud.perf.fps >= 30
+        ? 'text-amber-300'
+        : 'text-rose-400';
   return (
     <div
       data-testid="flight-hud"
@@ -511,6 +521,20 @@ export function FlightHud({
           <Pause className="h-4 w-4" />
         </button>
       </div>
+
+      {/* Performance readout: real frame time and adaptive render scale */}
+      {showFps && (
+        <div
+          data-testid="hud-fps"
+          title={`${hud.perf.renderer} | base ${hud.perf.baseRatio.toFixed(2)}x | ${hud.perf.autoScale ? 'auto' : 'fixed'} scale`}
+          className="fixed right-0 top-12 safe-pad hidden font-mono-hud text-[10px] font-semibold hud-text-shadow sm:block"
+        >
+          <span className={fpsTone}>{fpsReady ? `${hud.perf.fps} FPS` : '-- FPS'}</span>
+          <span className="text-slate-200/90"> · {fpsReady ? `${hud.perf.frameMs.toFixed(1)}ms` : '--'}</span>
+          <span className="text-cyan-200/90"> · RES {Math.round(hud.perf.scale * 100)}%</span>
+          <span className="text-slate-400"> · {hud.perf.tier.toUpperCase()}</span>
+        </div>
+      )}
 
       {/* Mid-Left Telemetry Strip (Airspeed / Throttle / G / Compact Radar & Vitals) */}
       <div className="fixed left-3 top-[46%] hidden -translate-y-1/2 flex-col items-start font-mono-hud lg:flex hud-text-shadow">

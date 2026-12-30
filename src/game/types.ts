@@ -471,6 +471,17 @@ export interface ReplayUiState {
   events: ReplayEvent[];
 }
 
+export interface HudPerfSnapshot {
+  fps: number;
+  frameMs: number;
+  scale: number;
+  baseRatio: number;
+  effectiveRatio: number;
+  tier: 'software' | 'low' | 'mid' | 'high';
+  renderer: string;
+  autoScale: boolean;
+}
+
 export interface HudSnapshot {
   speedKts: number;
   mach: number;
@@ -559,6 +570,7 @@ export interface HudSnapshot {
   hasWingman: boolean;
   wingmanCommand: WingmanCommand;
   replayAvailable: boolean;
+  perf: HudPerfSnapshot;
 }
 
 export interface DebriefSummary {
@@ -629,6 +641,8 @@ export interface ControlSettings {
   muted: boolean;
   musicEnabled: boolean;
   quality: QualityPreset;
+  dynamicResolution: boolean;
+  showFps: boolean;
   reducedMotion: boolean;
   difficulty: Difficulty;
   cameraMode: CameraMode;
