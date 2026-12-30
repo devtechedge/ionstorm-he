@@ -60,6 +60,7 @@ import {
   type PlayerJetRig,
 } from './models';
 import { createPostFx, type PostFx } from './postfx';
+import { detectGpuInfo, ResolutionScaler, type GpuInfo, type PerformanceSnapshot } from './performance';
 import { computeEffectiveStats, computeMedal } from './profile';
 import { computeReplayKoTumble, ReplayRecorder, type ReplayFrame } from './replay';
 import { createSeededRng } from './rng';
@@ -192,21 +193,6 @@ function enableShadows(root: THREE.Object3D): void {
   });
 }
 
-function detectSoftwareGl(): boolean {
-  try {
-    const probe = document.createElement('canvas');
-    const gl = probe.getContext('webgl2') || probe.getContext('webgl');
-    if (!gl) return true;
-    const ext = gl.getExtension('WEBGL_debug_renderer_info');
-    const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
-    const gpu = String(gl.getParameter(param) || '');
-    gl.getExtension('WEBGL_lose_context')?.loseContext();
-    return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
-  } catch {
-    return true;
-  }
-}
-
 export class IonstormEngine {
   private container: HTMLElement;
   private callbacks: EngineCallbacks;
@@ -217,7 +203,11 @@ export class IonstormEngine {
   private scene!: THREE.Scene;
   private camera!: THREE.PerspectiveCamera;
   private textures!: ProceduralTexturePack;
+  private gpuInfo: GpuInfo = { tier: 'mid', software: false, renderer: 'Unknown', vendor: '', maxTextureSize: 0 };
   private isSoftwareGl = false;
+  private scaler = new ResolutionScaler();
+  private baseRatio = 1;
+  private effectiveRatio = 1;
   private sunLight!: THREE.DirectionalLight;
   private hemiLight!: THREE.HemisphereLight;
   private atmosphere!: Atmosphere;
@@ -472,7 +462,8 @@ export class IonstormEngine {
 
   private initRenderer(): boolean {
     try {
-      this.isSoftwareGl = detectSoftwareGl();
+      this.gpuInfo = detectGpuInfo();
+      this.isSoftwareGl = this.gpuInfo.software;
       this.width = Math.max(320, this.container.clientWidth || window.innerWidth);
       this.height = Math.max(240, this.container.clientHeight || window.innerHeight);
 
@@ -644,23 +635,41 @@ export class IonstormEngine {
     return params;
   }
 
+  private computeBaseRatio(preset: QualityPreset): number {
+    if (this.isSoftwareGl) return 1;
+    const dpr = window.devicePixelRatio || 1;
+    let ratio = preset === 'performance' ? Math.min(dpr, 1.0) : preset === 'balanced' ? Math.min(dpr, 1.5) : Math.min(dpr, 2.0);
+    if (this.gpuInfo.tier === 'low') ratio = Math.min(ratio, 1.25);
+    else if (this.gpuInfo.tier === 'mid') ratio = Math.min(ratio, 1.5);
+    return ratio;
+  }
+
+  private applyRenderScale(): void {
+    if (!this.renderer) return;
+    this.effectiveRatio = this.baseRatio * this.scaler.getScale();
+    this.renderer.setPixelRatio(this.effectiveRatio);
+    this.postFx?.setSize(this.width, this.height, this.effectiveRatio);
+  }
+
+  public getPerformance(): PerformanceSnapshot {
+    return {
+      fps: this.scaler.getFps(),
+      frameMs: this.scaler.getFrameMs(),
+      scale: this.scaler.getScale(),
+      baseRatio: this.baseRatio,
+      effectiveRatio: this.effectiveRatio,
+      tier: this.gpuInfo.tier,
+      renderer: this.gpuInfo.renderer,
+      autoScale: this.scaler.getOptions().enabled,
+    };
+  }
+
   public applyQualityPreset(preset: QualityPreset): void {
     if (!this.renderer) return;
-    const dpr = window.devicePixelRatio || 1;
-    let ratio = 1;
-    let shadows = false;
-    if (!this.isSoftwareGl) {
-      if (preset === 'performance') {
-        ratio = Math.min(dpr, 1.0);
-      } else if (preset === 'balanced') {
-        ratio = Math.min(dpr, 1.5);
-      } else {
-        ratio = Math.min(dpr, 2.0);
-        shadows = true;
-      }
-    }
+    const ratio = this.computeBaseRatio(preset);
+    this.baseRatio = ratio;
+    const shadows = !this.isSoftwareGl && preset === 'high';
     const shadowChanged = this.renderer.shadowMap.enabled !== shadows;
-    this.renderer.setPixelRatio(ratio);
     this.renderer.shadowMap.enabled = shadows;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     if (this.sunLight) this.sunLight.castShadow = shadows;
@@ -678,14 +687,31 @@ export class IonstormEngine {
       this.postFx.dispose();
       this.postFx = null;
     }
-    this.postFx?.setSize(this.width, this.height, ratio);
+    const params = new URLSearchParams(window.location.search);
+    const autoScale =
+      this.profile.settings.dynamicResolution &&
+      (this.isSoftwareGl ? params.get('scale') === '1' : params.get('scale') !== '0');
+    const minScale = this.gpuInfo.tier === 'low' ? 0.5 : this.gpuInfo.tier === 'high' ? 0.7 : 0.6;
+    const targetMs = this.gpuInfo.tier === 'high' ? 16 : this.gpuInfo.tier === 'low' ? 19 : 17.5;
+    this.scaler.configure({
+      enabled: autoScale,
+      minScale,
+      maxScale: 1,
+      step: 0.1,
+      targetMs,
+      cooldownSec: 1.5,
+      warmupSec: 2.0,
+    });
+    this.scaler.reset();
+    this.applyRenderScale();
   }
 
   public syncProfile(profile: PilotProfile): void {
     const qualityChanged = this.profile.settings.quality !== profile.settings.quality;
+    const scalingChanged = this.profile.settings.dynamicResolution !== profile.settings.dynamicResolution;
     this.profile = profile;
     this.audio.setConfig(profile.settings.audioVolume, profile.settings.muted, profile.settings.musicEnabled);
-    if (qualityChanged) this.applyQualityPreset(profile.settings.quality);
+    if (qualityChanged || scalingChanged) this.applyQualityPreset(profile.settings.quality);
   }
 
   public setMode(mode: GameModeState): void {
@@ -708,6 +734,7 @@ export class IonstormEngine {
     const mission = getMissionById(missionId);
     this.activeMission = mission;
     this.loadMissionWorld(mission, false);
+    this.scaler.reset();
     this.mode = 'playing';
     this.input.clearAll();
     this.updateVisuals(0.016, 1);
@@ -3164,6 +3191,7 @@ export class IonstormEngine {
       hasWingman: this.enemies.some((e) => e.isFriendly && e.hp > 0 && e.koTimer <= 0),
       wingmanCommand: this.wingmanCommand,
       replayAvailable: this.replay.hasData(),
+      perf: this.getPerformance(),
     };
 
     this.lastHudSnapshot = snapshot;
@@ -3255,7 +3283,9 @@ export class IonstormEngine {
     this.camera.aspect = this.width / this.height;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(this.width, this.height);
-    this.postFx?.setSize(this.width, this.height, this.renderer.getPixelRatio());
+    this.baseRatio = this.computeBaseRatio(this.profile.settings.quality);
+    this.scaler.reset();
+    this.applyRenderScale();
   }
 
   private handleContextLost = (e: Event): void => {
@@ -3292,8 +3322,12 @@ export class IonstormEngine {
     const tick = () => {
       if (this.disposed) return;
       const now = performance.now();
-      const rawDt = clamp((now - this.lastTimeMs) / 1000, 0.001, 0.05);
+      const frameMs = Math.min(500, Math.max(1, now - this.lastTimeMs));
+      const rawDt = clamp(frameMs / 1000, 0.001, 0.05);
       this.lastTimeMs = now;
+      if (document.visibilityState === 'visible' && this.scaler.update(frameMs)) {
+        this.applyRenderScale();
+      }
 
       if (this.mode === 'replay') {
         this.replayFrameCache = this.replay.stepPlayback(rawDt);
